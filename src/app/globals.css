@@ -1,0 +1,519 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* dark: 变体跟随 .dark class（next-themes），而非系统偏好 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================
+   执笔 设计系统 ·「墨水与纸」
+   亮色 = 暖纸白 + 墨色 + 墨绿（钢笔墨水）
+   暗色 = 深暖灰（夜灯）+ 苔绿
+   中文排印：PingFang / 系统栈，正文行高 1.75（阅读样式另定）
+   ============================================================ */
+
+:root {
+  --background: oklch(0.984 0.004 95);
+  --foreground: oklch(0.245 0.012 75);
+  --card: oklch(0.994 0.002 95);
+  --card-foreground: oklch(0.245 0.012 75);
+  --popover: oklch(0.994 0.002 95);
+  --popover-foreground: oklch(0.245 0.012 75);
+  --primary: oklch(0.44 0.07 165);
+  --primary-foreground: oklch(0.985 0.004 95);
+  --secondary: oklch(0.955 0.006 90);
+  --secondary-foreground: oklch(0.3 0.012 75);
+  --muted: oklch(0.96 0.005 90);
+  --muted-foreground: oklch(0.52 0.012 80);
+  --accent: oklch(0.955 0.012 165);
+  --accent-foreground: oklch(0.36 0.06 165);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0.004 95);
+  --border: oklch(0.912 0.008 88);
+  --input: oklch(0.912 0.008 88);
+  --ring: oklch(0.44 0.07 165);
+  --chart-1: oklch(0.44 0.07 165);
+  --chart-2: oklch(0.6 0.1 65);
+  --chart-3: oklch(0.55 0.12 250);
+  --chart-4: oklch(0.7 0.14 35);
+  --chart-5: oklch(0.65 0.15 320);
+  --sidebar: oklch(0.972 0.005 90);
+  --sidebar-foreground: oklch(0.245 0.012 75);
+  --sidebar-primary: oklch(0.44 0.07 165);
+  --sidebar-primary-foreground: oklch(0.985 0.004 95);
+  --sidebar-accent: oklch(0.945 0.01 165);
+  --sidebar-accent-foreground: oklch(0.36 0.06 165);
+  --sidebar-border: oklch(0.902 0.008 88);
+  --sidebar-ring: oklch(0.44 0.07 165);
+  --radius: 0.875rem;
+}
+
+/* ============================================================
+   主题色板：data-theme 切换（与浅/深外观正交）
+   每套覆盖 accent 系变量；primary-foreground 沿用基础白/深
+   ============================================================ */
+
+/* 海蓝 */
+[data-theme="ocean"] {
+  --primary: oklch(0.47 0.1 245);
+  --ring: oklch(0.47 0.1 245);
+  --accent: oklch(0.95 0.02 245);
+  --accent-foreground: oklch(0.38 0.09 245);
+  --sidebar-primary: oklch(0.47 0.1 245);
+  --sidebar-accent: oklch(0.945 0.02 245);
+  --sidebar-accent-foreground: oklch(0.38 0.09 245);
+  --sidebar-ring: oklch(0.47 0.1 245);
+}
+.dark[data-theme="ocean"] {
+  --primary: oklch(0.72 0.09 245);
+  --ring: oklch(0.72 0.09 245);
+  --accent: oklch(0.3 0.03 245);
+  --accent-foreground: oklch(0.85 0.05 245);
+  --sidebar-primary: oklch(0.72 0.09 245);
+  --sidebar-accent: oklch(0.29 0.03 245);
+  --sidebar-accent-foreground: oklch(0.85 0.05 245);
+  --sidebar-ring: oklch(0.72 0.09 245);
+}
+
+/* 紫罗兰 */
+[data-theme="violet"] {
+  --primary: oklch(0.48 0.13 295);
+  --ring: oklch(0.48 0.13 295);
+  --accent: oklch(0.95 0.03 295);
+  --accent-foreground: oklch(0.39 0.11 295);
+  --sidebar-primary: oklch(0.48 0.13 295);
+  --sidebar-accent: oklch(0.945 0.03 295);
+  --sidebar-accent-foreground: oklch(0.39 0.11 295);
+  --sidebar-ring: oklch(0.48 0.13 295);
+}
+.dark[data-theme="violet"] {
+  --primary: oklch(0.74 0.1 295);
+  --ring: oklch(0.74 0.1 295);
+  --accent: oklch(0.3 0.04 295);
+  --accent-foreground: oklch(0.86 0.06 295);
+  --sidebar-primary: oklch(0.74 0.1 295);
+  --sidebar-accent: oklch(0.29 0.04 295);
+  --sidebar-accent-foreground: oklch(0.86 0.06 295);
+  --sidebar-ring: oklch(0.74 0.1 295);
+}
+
+/* 落日橙 */
+[data-theme="sunset"] {
+  --primary: oklch(0.58 0.14 50);
+  --ring: oklch(0.58 0.14 50);
+  --accent: oklch(0.95 0.03 60);
+  --accent-foreground: oklch(0.42 0.11 45);
+  --sidebar-primary: oklch(0.58 0.14 50);
+  --sidebar-accent: oklch(0.95 0.03 60);
+  --sidebar-accent-foreground: oklch(0.42 0.11 45);
+  --sidebar-ring: oklch(0.58 0.14 50);
+}
+.dark[data-theme="sunset"] {
+  --primary: oklch(0.74 0.12 55);
+  --ring: oklch(0.74 0.12 55);
+  --accent: oklch(0.3 0.04 55);
+  --accent-foreground: oklch(0.86 0.08 60);
+  --sidebar-primary: oklch(0.74 0.12 55);
+  --sidebar-accent: oklch(0.29 0.04 55);
+  --sidebar-accent-foreground: oklch(0.86 0.08 60);
+  --sidebar-ring: oklch(0.74 0.12 55);
+}
+
+/* 玫红 */
+[data-theme="rose"] {
+  --primary: oklch(0.52 0.15 5);
+  --ring: oklch(0.52 0.15 5);
+  --accent: oklch(0.95 0.03 5);
+  --accent-foreground: oklch(0.42 0.13 5);
+  --sidebar-primary: oklch(0.52 0.15 5);
+  --sidebar-accent: oklch(0.945 0.03 5);
+  --sidebar-accent-foreground: oklch(0.42 0.13 5);
+  --sidebar-ring: oklch(0.52 0.15 5);
+}
+.dark[data-theme="rose"] {
+  --primary: oklch(0.72 0.12 10);
+  --ring: oklch(0.72 0.12 10);
+  --accent: oklch(0.3 0.04 10);
+  --accent-foreground: oklch(0.85 0.07 10);
+  --sidebar-primary: oklch(0.72 0.12 10);
+  --sidebar-accent: oklch(0.29 0.04 10);
+  --sidebar-accent-foreground: oklch(0.85 0.07 10);
+  --sidebar-ring: oklch(0.72 0.12 10);
+}
+
+.dark {
+  --background: oklch(0.192 0.008 75);
+  --foreground: oklch(0.916 0.008 90);
+  --card: oklch(0.222 0.008 75);
+  --card-foreground: oklch(0.916 0.008 90);
+  --popover: oklch(0.222 0.008 75);
+  --popover-foreground: oklch(0.916 0.008 90);
+  --primary: oklch(0.715 0.08 165);
+  --primary-foreground: oklch(0.19 0.01 165);
+  --secondary: oklch(0.268 0.008 75);
+  --secondary-foreground: oklch(0.916 0.008 90);
+  --muted: oklch(0.252 0.008 75);
+  --muted-foreground: oklch(0.66 0.01 85);
+  --accent: oklch(0.3 0.02 165);
+  --accent-foreground: oklch(0.85 0.03 165);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0.004 95);
+  --border: oklch(0.292 0.008 75);
+  --input: oklch(0.292 0.008 75);
+  --ring: oklch(0.715 0.08 165);
+  --chart-1: oklch(0.715 0.08 165);
+  --chart-2: oklch(0.7 0.1 65);
+  --chart-3: oklch(0.65 0.12 250);
+  --chart-4: oklch(0.75 0.14 35);
+  --chart-5: oklch(0.7 0.15 320);
+  --sidebar: oklch(0.172 0.008 75);
+  --sidebar-foreground: oklch(0.916 0.008 90);
+  --sidebar-primary: oklch(0.715 0.08 165);
+  --sidebar-primary-foreground: oklch(0.19 0.01 165);
+  --sidebar-accent: oklch(0.28 0.02 165);
+  --sidebar-accent-foreground: oklch(0.85 0.03 165);
+  --sidebar-border: oklch(0.272 0.008 75);
+  --sidebar-ring: oklch(0.715 0.08 165);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --font-sans: var(--font-geist-sans), -apple-system, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC",
+    sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  /* Craft 质感的柔和分层阴影 */
+  --shadow-soft: 0 1px 2px oklch(0 0 0 / 0.04), 0 2px 8px oklch(0 0 0 / 0.04);
+  --shadow-float: 0 4px 12px oklch(0 0 0 / 0.08), 0 12px 32px oklch(0 0 0 / 0.08);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 中文与拉丁混排的标点与字距微调 */
+  :where(p, li, h1, h2, h3, h4, blockquote) {
+    overflow-wrap: break-word;
+  }
+
+  /* 选中文本用墨绿浅 tint */
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 18%, transparent);
+  }
+}
+
+/* ============================================================
+   BlockNote 编辑器：圆润化 + 紧凑阅读排版
+   ============================================================ */
+.bn-editor {
+  --editor-border-radius: 0.75rem;
+}
+
+.note-editor .bn-editor {
+  padding-inline: 2.5rem;
+  font-size: 1rem;
+}
+
+/* 手机收紧留白 */
+@media (max-width: 768px) {
+  .note-editor .bn-editor {
+    padding-inline: 1.25rem;
+  }
+}
+
+/* 标题层级紧凑化：醒目但不占屏（rem 固定值，不受 BlockNote 内部基准影响） */
+.note-editor h1 {
+  font-size: 1.5rem !important;
+  margin: 0.8rem 0 0.3rem !important;
+  font-weight: 700;
+}
+.note-editor h2 {
+  font-size: 1.22rem !important;
+  margin: 1rem 0 0.25rem !important;
+  font-weight: 650;
+}
+.note-editor h3 {
+  font-size: 1.05rem !important;
+  margin: 0.9rem 0 0.2rem !important;
+  font-weight: 650;
+}
+.note-editor p,
+.note-editor ul,
+.note-prose p {
+  margin: 0.45em 0;
+}
+.note-editor li {
+  margin: 0.2em 0;
+}
+.note-editor pre {
+  margin: 0.7em 0;
+}
+
+/* ============================================================
+   公开分享页的阅读排版（.note-prose）
+   中文排印优先，代码高亮配色走变量（亮暗自动切换）
+   ============================================================ */
+:root {
+  --code-bg: oklch(0.962 0.005 90);
+  --code-inline: oklch(0.5 0.09 25);
+}
+.dark {
+  --code-bg: oklch(0.252 0.008 75);
+  --code-inline: oklch(0.78 0.09 55);
+}
+
+.note-prose {
+  @apply text-foreground;
+  font-size: 1rem;
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+  word-break: break-word;
+}
+
+.note-prose > :first-child {
+  margin-top: 0;
+}
+
+.note-prose h1,
+.note-prose h2,
+.note-prose h3,
+.note-prose h4 {
+  @apply font-semibold tracking-tight;
+  margin: 2em 0 0.6em;
+  line-height: 1.35;
+}
+.note-prose h1 {
+  font-size: 1.75em;
+}
+.note-prose h2 {
+  font-size: 1.4em;
+}
+.note-prose h3 {
+  font-size: 1.17em;
+}
+.note-prose h4 {
+  font-size: 1em;
+}
+
+.note-prose p,
+.note-prose ul,
+.note-prose ol,
+.note-prose blockquote,
+.note-prose table,
+.note-prose pre {
+  margin: 0.9em 0;
+}
+
+.note-prose ul,
+.note-prose ol {
+  padding-left: 1.5em;
+}
+.note-prose ul {
+  list-style: disc;
+}
+.note-prose ol {
+  list-style: decimal;
+}
+.note-prose li {
+  margin: 0.3em 0;
+}
+.note-prose li::marker {
+  color: var(--muted-foreground);
+}
+
+.note-prose a {
+  @apply text-primary;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklch, var(--primary) 40%, transparent);
+}
+.note-prose a:hover {
+  text-decoration-color: var(--primary);
+}
+
+.note-prose strong {
+  font-weight: 600;
+}
+
+.note-prose blockquote {
+  @apply border-l-2 border-primary/40 text-muted-foreground;
+  padding: 0.2em 0 0.2em 1em;
+}
+
+.note-prose code:not(pre code) {
+  background: var(--code-bg);
+  color: var(--code-inline);
+  border-radius: 0.35em;
+  padding: 0.15em 0.4em;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+.note-prose pre {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1em 1.2em;
+  overflow-x: auto;
+  font-size: 0.875em;
+  line-height: 1.7;
+}
+.note-prose pre code {
+  font-family: var(--font-mono);
+  background: none;
+  padding: 0;
+}
+
+.note-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.925em;
+}
+.note-prose th,
+.note-prose td {
+  border: 1px solid var(--border);
+  padding: 0.5em 0.85em;
+  text-align: left;
+}
+.note-prose th {
+  background: var(--muted);
+  font-weight: 600;
+}
+
+.note-prose hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 2em 0;
+}
+
+.note-prose img {
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+
+/* highlight.js token 配色（墨水风 · 亮暗同构） */
+.note-prose .hljs-comment,
+.note-prose .hljs-quote {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+.note-prose .hljs-keyword,
+.note-prose .hljs-selector-tag,
+.note-prose .hljs-literal {
+  color: oklch(0.5 0.13 300);
+}
+.note-prose .hljs-string,
+.note-prose .hljs-attr,
+.note-prose .hljs-template-variable {
+  color: oklch(0.52 0.12 150);
+}
+.note-prose .hljs-number,
+.note-prose .hljs-symbol {
+  color: oklch(0.55 0.13 40);
+}
+.note-prose .hljs-title,
+.note-prose .hljs-name,
+.note-prose .hljs-function {
+  color: oklch(0.5 0.12 250);
+}
+.note-prose .hljs-built_in,
+.note-prose .hljs-type {
+  color: oklch(0.55 0.1 200);
+}
+.dark .note-prose .hljs-keyword,
+.dark .note-prose .hljs-selector-tag,
+.dark .note-prose .hljs-literal {
+  color: oklch(0.78 0.11 300);
+}
+.dark .note-prose .hljs-string,
+.dark .note-prose .hljs-attr,
+.dark .note-prose .hljs-template-variable {
+  color: oklch(0.8 0.11 150);
+}
+.dark .note-prose .hljs-number,
+.dark .note-prose .hljs-symbol {
+  color: oklch(0.8 0.11 55);
+}
+.dark .note-prose .hljs-title,
+.dark .note-prose .hljs-name,
+.dark .note-prose .hljs-function {
+  color: oklch(0.78 0.1 250);
+}
+.dark .note-prose .hljs-built_in,
+.dark .note-prose .hljs-type {
+  color: oklch(0.8 0.09 200);
+}
+
+/* shadcn Calendar 尺寸变量（组件 min-w-(--cell-size) 引用，缺失则日历不收缩） */
+:root {
+  --cell-size: 2rem;
+}
+
+/* 写作偏好：中文字体与行高（html data 属性由设置面板驱动） */
+[data-writing-font="serif"] .note-editor,
+[data-writing-font="serif"] .note-editor .bn-editor,
+[data-writing-font="serif"] .note-prose,
+[data-writing-font="serif"] .note-prose .hljs {
+  font-family:
+    "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun,
+    ui-serif, serif;
+}
+
+[data-writing-lineheight="compact"] .note-editor .bn-editor,
+[data-writing-lineheight="compact"] .note-prose {
+  line-height: 1.7;
+}
+[data-writing-lineheight="normal"] .note-editor .bn-editor,
+[data-writing-lineheight="normal"] .note-prose {
+  line-height: 1.9;
+}
+[data-writing-lineheight="relaxed"] .note-editor .bn-editor,
+[data-writing-lineheight="relaxed"] .note-prose {
+  line-height: 2.1;
+}

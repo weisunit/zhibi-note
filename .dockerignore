@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env*
+!.env.example
+.vercel
+drizzle
+db-migrations
+*.md
+!README.md
+.DS_Store
+docker

@@ -1,0 +1,180 @@
+import { NextResponse } from "next/server";
+import { and, eq, isNull } from "drizzle-orm";
+import { customAlphabet } from "nanoid";
+import { getDb } from "@/lib/db";
+import { notes } from "@/lib/db/schema";
+import { hasValidSession } from "@/lib/auth";
+import { countWords } from "@/lib/excerpt";
+import { UUID_RE, folderRefExists } from "@/lib/validation";
+
+const newSlug = customAlphabet("23456789abcdefghijkmnpqrstuvwxyz", 12);
+
+type Params = { params: Promise<{ id: string }> };
+
+/** 单篇全文（列表瘦身后的按需获取入口；正文不再随列表传输） */
+export async function GET(request: Request, { params }: Params) {
+  if (!hasValidSession(request)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const { id } = await params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "invalid id" }, { status: 400 });
+  }
+  const [note] = await getDb()
+    .select()
+    .from(notes)
+    .where(and(eq(notes.id, id), isNull(notes.deletedAt)));
+  if (!note) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  return NextResponse.json({ note });
+}
+
+type PatchBody = {
+  title?: string;
+  contentMd?: string;
+  folderId?: string | null;
+  isPublic?: boolean;
+  /** 分享有效期（天）；null = 永久，需 isPublic 为 true 才生效 */
+  shareExpiresDays?: number | null;
+  /** 乐观锁：客户端持有的最后更新时间，不匹配返回 409 防多端覆盖 */
+  expectedUpdatedAt?: string;
+};
+
+/** 更新笔记（标题/内容/文件夹/公开状态），带乐观锁 */
+export async function PATCH(request: Request, { params }: Params) {
+  if (!hasValidSession(request)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const { id } = await params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "invalid id" }, { status: 400 });
+  }
+
+  const body = (await request.json().catch(() => null)) as PatchBody | null;
+  if (!body) {
+    return NextResponse.json({ error: "invalid body" }, { status: 400 });
+  }
+  if (body.folderId) {
+    if (!UUID_RE.test(body.folderId))
+      return NextResponse.json({ error: "invalid folderId" }, { status: 400 });
+    // 存在性校验（null=移到根目录，不校验）（P1-9）
+    if (!(await folderRefExists(body.folderId)))
+      return NextResponse.json({ error: "folder not found" }, { status: 400 });
+  }
+  // 长度上限：与 POST/导入同口径（P2-6）
+  if (body.title !== undefined && body.title.length > 200) {
+    return NextResponse.json({ error: "标题不能超过 200 字" }, { status: 400 });
+  }
+  if (
+    body.contentMd !== undefined &&
+    body.contentMd.length > 2 * 1024 * 1024
+  ) {
+    return NextResponse.json({ error: "正文超过 2MB 上限" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const [existing] = await db
+    .select()
+    .from(notes)
+    .where(and(eq(notes.id, id), isNull(notes.deletedAt)));
+  if (!existing) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+
+  if (
+    body.expectedUpdatedAt &&
+    new Date(body.expectedUpdatedAt).getTime() !==
+      existing.updatedAt.getTime()
+  ) {
+    return NextResponse.json(
+      { error: "conflict", current: existing },
+      { status: 409 },
+    );
+  }
+
+  const patch: Partial<typeof notes.$inferInsert> = {
+    updatedAt: new Date(),
+  };
+  if (body.title !== undefined) patch.title = body.title;
+  if (body.contentMd !== undefined) {
+    patch.contentMd = body.contentMd;
+    // 字数冗余增量维护（与 folders 聚合同口径，P1-17）
+    patch.wordCount = countWords(body.contentMd);
+  }
+  if (body.folderId !== undefined) patch.folderId = body.folderId;
+  if (body.isPublic !== undefined) {
+    patch.isPublic = body.isPublic;
+    // 设为公开时确保有分享 slug；取消公开保留 slug（幂等）
+    if (body.isPublic && !existing.slug) patch.slug = newSlug();
+    // 关闭公开时清空有效期
+    if (!body.isPublic) patch.shareExpiresAt = null;
+  }
+  if (body.shareExpiresDays !== undefined) {
+    if (body.shareExpiresDays === null) {
+      patch.shareExpiresAt = null;
+    } else {
+      const days = Number(body.shareExpiresDays);
+      if (!Number.isFinite(days) || days <= 0 || days > 365) {
+        return NextResponse.json(
+          { error: "有效期需在 1-365 天之间" },
+          { status: 400 },
+        );
+      }
+      patch.shareExpiresAt = new Date(Date.now() + days * 86400000);
+    }
+  }
+
+  const [updated] = await db
+    .update(notes)
+    .set(patch)
+    .where(and(eq(notes.id, id), isNull(notes.deletedAt)))
+    .returning();
+
+  // 已删除的笔记不可编辑
+  if (!updated) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  return NextResponse.json({ note: updated });
+}
+
+/**
+ * 删除：默认软删（进回收站）；?permanent=1 彻底删除（仅回收站内允许）。
+ */
+export async function DELETE(request: Request, { params }: Params) {
+  if (!hasValidSession(request)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const { id } = await params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "invalid id" }, { status: 400 });
+  }
+  const permanent =
+    new URL(request.url).searchParams.get("permanent") === "1";
+  const db = getDb();
+
+  if (permanent) {
+    const [existing] = await db
+      .select({ deletedAt: notes.deletedAt })
+      .from(notes)
+      .where(eq(notes.id, id));
+    if (!existing || !existing.deletedAt) {
+      return NextResponse.json(
+        { error: "只能彻底删除回收站中的笔记" },
+        { status: 400 },
+      );
+    }
+    await db.delete(notes).where(eq(notes.id, id));
+    return NextResponse.json({ ok: true, permanent: true });
+  }
+
+  const [deleted] = await db
+    .update(notes)
+    .set({ deletedAt: new Date() })
+    .where(and(eq(notes.id, id), isNull(notes.deletedAt)))
+    .returning({ id: notes.id });
+  if (!deleted) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true });
+}
