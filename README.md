@@ -71,7 +71,39 @@
 
 **第 3 步**：部署完成，打开 Vercel 给的地址即可——数据库表会**自动创建**，无需任何 SQL。
 
-> 可选增强：图片/附件上传需要 Vercel Blob（项目 → Storage → 创建 Blob store，读/写 token 填入 `BLOB_READ_WRITE_TOKEN`）；定时清理回收站需要设置 `CRON_SECRET`（`vercel.json` 已含每日任务，Vercel 会自动带 Bearer 调用）。
+**第 4 步**：放开分享链接——项目 **Settings → Deployment Protection → Vercel Authentication** 切到 **Disabled**。新项目默认开启这层保护：你本人已登录 Vercel 时无感，但发出去的公开分享链接（/p/xxx）任何人都会被 SSO 拦截；应用自带单密码认证，这层是多余的双保险。关闭后边缘生效需几分钟。
+
+#### 可选增强（不配置也完全能用）
+
+**① 图片/附件上传 —— Vercel Blob**
+
+1. 项目 → **Storage** 标签 → **Create Database** → 选 **Blob**，命名后创建。
+2. 创建完成页复制 `BLOB_READ_WRITE_TOKEN`，到 **Settings → Environment Variables** 添加
+   （三个环境都勾选）；若 Storage 页面显示 token 已自动注入环境变量，跳过这步。
+3. 改完环境变量**必须 Redeploy 才生效**：**Deployments → 最新一条 → 右上 ⋯ → Redeploy**。
+4. 未配置时上传按钮提示「Blob 存储未配置」，其余功能一切正常。
+
+**② 回收站 30 天定时清理 —— CRON_SECRET**
+
+1. 本机生成随机凭据：`openssl rand -hex 32`。
+2. **Settings → Environment Variables** 添加 `CRON_SECRET`（值为上一步输出），Redeploy。
+3. `vercel.json` 已内置每日 UTC 3 点任务，触发 `/api/cron/cleanup` 时 Vercel 会自动带上
+   `Authorization: Bearer <CRON_SECRET>`。**不设置该变量时清理不生效**（接口一律 401 拒绝）。
+
+**③ 每日备份到 GitHub 私有仓 —— BACKUP_TOKEN**
+
+应用内置备份导出接口 `/api/backup/export`（Bearer 凭据隔离：`BACKUP_TOKEN` 优先，
+缺省回落 `CRON_SECRET`）。用一个私有 GitHub 仓库跑定时 Action，每天自动把全量数据
+镜像成 Markdown 目录树提交——`notes/`（笔记/小说/日记）+ `trash/`（回收站）+
+`assets/`（图片附件镜像）+ `manifest.json`，每次历史 commit 都是一个完整快照，
+已删除内容也会在下一次备份时同步清出。配置约 3 分钟（详见
+[docs/backup-example/README.md](docs/backup-example/README.md)）：
+
+1. 应用端设置 `BACKUP_TOKEN`（`openssl rand -hex 32` 生成）→ Redeploy；
+2. 新建一个**私有** GitHub 仓库，把 [`docs/backup-example/`](docs/backup-example/) 的
+   `backup.mjs` 和 `backup.yml` 分别放进仓库根目录与 `.github/workflows/`；
+3. 在该仓库 **Settings → Secrets and variables → Actions** 添加 `APP_URL`（应用地址）
+   与 `BACKUP_TOKEN`（与应用端同值），到 Actions 页手动 Run 一次验证。
 
 ### 方式二：本地开发
 

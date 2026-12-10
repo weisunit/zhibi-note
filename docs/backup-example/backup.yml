@@ -1,0 +1,52 @@
+# 执笔（Zhibi）每日定时备份 workflow
+#
+# 用法：把本文件复制到你的【私有】备份仓库 .github/workflows/backup.yml，
+#       并把 backup.mjs 放到该仓库根目录（两个文件与 docs/backup-example/ 保持同名）。
+# Secrets（备份仓库 Settings → Secrets and variables → Actions）：
+#       APP_URL       应用地址，如 https://zhibi.vercel.app
+#       BACKUP_TOKEN  与应用端环境变量同值的 Bearer 凭据
+# 前置：应用端需已按 README「第 4 步」关闭 Deployment Protection（或绑定自定义域名），
+#       否则 Vercel 的 SSO 拦截会挡住 Actions 的备份调用。
+
+name: daily backup
+
+on:
+  schedule:
+    - cron: "30 18 * * *" # UTC 18:30 = 北京时间次日 02:30（GitHub 定时可能有 0~15 分钟延迟）
+  workflow_dispatch: # 支持手动触发，用于首次验证
+
+permissions:
+  contents: write # 允许推送备份 commit
+
+concurrency:
+  group: backup
+  cancel-in-progress: false # 手动触发与定时触发不互踩
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run backup script
+        run: node backup.mjs
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          BACKUP_TOKEN: ${{ secrets.BACKUP_TOKEN }}
+
+      - name: Commit & push
+        run: |
+          git config user.name "zhibi-backup"
+          git config user.email "backup@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "内容无变化，跳过提交"
+          else
+            git commit -m "backup: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
