@@ -31,9 +31,9 @@ tree=$(git write-tree)
 msg="sync from private repo @ $(git rev-parse --short HEAD)"
 if [ -n "$parent" ]; then
   commit=$(printf '%s' "$msg" | git commit-tree "$tree" -p "$parent")
-  git push public "${commit}:refs/heads/main"
+  git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main"
 else
   commit=$(printf '%s' "$msg" | git commit-tree "$tree")
-  git push public "${commit}:refs/heads/main" --force
+  git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main" --force
 fi
 echo "done. public snapshot: $(git rev-parse --short "$commit") → Vercel building"
