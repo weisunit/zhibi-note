@@ -31,9 +31,16 @@ tree=$(git write-tree)
 msg="sync from private repo @ $(git rev-parse --short HEAD)"
 if [ -n "$parent" ]; then
   commit=$(printf '%s' "$msg" | git commit-tree "$tree" -p "$parent")
-  git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main"
+  pushcmd=(git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main")
 else
   commit=$(printf '%s' "$msg" | git commit-tree "$tree")
-  git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main" --force
+  pushcmd=(git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 push public "${commit}:refs/heads/main" --force)
 fi
+# 代理链路偶发 HTTP2/连接抖动：最多重试 3 次
+for i in 1 2 3; do
+  if "${pushcmd[@]}"; then break; fi
+  [ "$i" = 3 ] && { echo "ABORT: public push failed after 3 attempts" >&2; exit 1; }
+  echo "retry $i/3..." >&2
+  sleep 6
+done
 echo "done. public snapshot: $(git rev-parse --short "$commit") → Vercel building"
