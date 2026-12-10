@@ -1,4 +1,4 @@
-import { getDb } from "./index";
+import { getDb } from "./index.ts";
 import { sql } from "drizzle-orm";
 
 /**
