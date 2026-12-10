@@ -58,6 +58,23 @@
 
 ## 快速开始
 
+### 方式一：一键部署（推荐，约 2 分钟）
+
+**第 1 步**：注册 [Neon](https://neon.tech)（免费），建一个 Project，复制连接串（形如 `postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require`）。
+
+**第 2 步**：点下面的按钮，粘贴连接串，再填两个自定的值：
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fweisunit%2Fzhibi-note&project-name=zhibi-note&env=DATABASE_URL,AUTH_SECRET,NOTE_PASSWORD&envDescription=DATABASE_URL%20%E6%98%AF%20Neon%20%E8%BF%9E%E6%8E%A5%E4%B8%B2%EF%BC%9BAUTH_SECRET%20%E7%94%A8%20openssl%20rand%20-hex%2032%20%E7%94%9F%E6%88%90%3BNOTE_PASSWORD%20%E6%98%AF%E4%BD%A0%E7%9A%84%E7%99%BB%E5%BD%95%E5%AF%86%E7%A0%81&envLink=.env.example)
+
+- `AUTH_SECRET`：`openssl rand -hex 32` 生成（会话签名密钥）
+- `NOTE_PASSWORD`：自己起一个登录密码（单用户）
+
+**第 3 步**：部署完成，打开 Vercel 给的地址即可——数据库表会**自动创建**，无需任何 SQL。
+
+> 可选增强：图片/附件上传需要 Vercel Blob（项目 → Storage → 创建 Blob store，读/写 token 填入 `BLOB_READ_WRITE_TOKEN`）；定时清理回收站需要设置 `CRON_SECRET`（`vercel.json` 已含每日任务，Vercel 会自动带 Bearer 调用）。
+
+### 方式二：本地开发
+
 ```bash
 git clone https://github.com/weisunit/zhibi-note.git
 cd zhibi-note
