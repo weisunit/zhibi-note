@@ -1,16 +1,46 @@
-# 执笔（Zhibi）自托管 compose：机密从 .env.docker 注入（运行时变量，不进镜像）
+# 执笔（Zhibi）自托管 compose：应用 + Postgres 一条命令起。
 # 使用：
-#   1) 复制 .env.local 的必要变量到 .env.docker（DATABASE_URL/NOTE_PASSWORD/
-#      AUTH_SECRET/BACKUP_TOKEN/CRON_SECRET/BLOB_READ_WRITE_TOKEN）
-#   2) docker compose up -d --build
-#   3) 定时清理（可选）：宿主机 crontab 每日调
-#      curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:3000/api/cron/cleanup
+#   1) cp .env.docker.example .env，填写必填两项（NOTE_PASSWORD / AUTH_SECRET）
+#   2) docker compose up -d --build   →  http://localhost:3000
+# 数据库自动接线（DATABASE_URL 由 compose 拼出，DATABASE_DRIVER=pg 走普通 PG 驱动），
+# 建表全自动（构建期跳过、启动期 instrumentation 兜底）；数据在命名卷 db-data。
+# 想连外部 Postgres/Neon：environment 里把 DATABASE_URL 指向外部地址并删掉 db 服务。
 services:
   zhibi:
     build: .
     image: zhibi:latest
     ports:
       - "3000:3000"
-    env_file:
-      - .env.docker
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-zhibi}:${POSTGRES_PASSWORD:-zhibi}@db:5432/${POSTGRES_DB:-zhibi}
+      DATABASE_DRIVER: pg
+      # 必填缺失直接报错并提示，避免起来一个空密码实例
+      NOTE_PASSWORD: ${NOTE_PASSWORD:?请在 .env 填写 NOTE_PASSWORD（登录密码）}
+      AUTH_SECRET: ${AUTH_SECRET:?请在 .env 填写 AUTH_SECRET（openssl rand -hex 32）}
+      # 可选：留空 = 功能自动关闭（上传/备份/定时清理）
+      BLOB_READ_WRITE_TOKEN: ${BLOB_READ_WRITE_TOKEN:-}
+      BACKUP_TOKEN: ${BACKUP_TOKEN:-}
+      CRON_SECRET: ${CRON_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zhibi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zhibi}
+      POSTGRES_DB: ${POSTGRES_DB:-zhibi}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  db-data:

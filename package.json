@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build && drizzle-kit push --force",
+    "build": "next build && node scripts/db-push.mjs",
     "start": "next start",
     "lint": "eslint"
   },

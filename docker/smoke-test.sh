@@ -1,11 +1,14 @@
 #!/bin/bash
-# Docker 自托管冒烟测试：对 localhost:3100 依次验证登录/保护路由/静态资源/proxy
-# NOTE_PASSWORD 从项目 .env.local 读取（dotenv 格式含 shell 特殊字符，不能 source）
-BASE=http://127.0.0.1:3100
+# Docker 自托管冒烟测试：依次验证登录/保护路由/静态资源/proxy
+# 用法：BASE=http://127.0.0.1:3000 ENV_FILE=.env bash docker/smoke-test.sh
+# NOTE_PASSWORD 从 ENV_FILE（默认 .env.local）读取（dotenv 格式含 shell 特殊字符，不能 source）
+BASE=${BASE:-http://127.0.0.1:3000}
 PASS=0; FAIL=0
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NOTE_PASSWORD=$(node --env-file="$PROJECT_DIR/.env.local" -e "console.log(process.env.NOTE_PASSWORD)")
-[ -n "$NOTE_PASSWORD" ] || { echo "FAIL: NOTE_PASSWORD not found in .env.local"; exit 1; }
+ENV_FILE=${ENV_FILE:-$PROJECT_DIR/.env.local}
+# dotenv 解析不依赖 node：grep 取值 + 去引号（宿主机未必装 node）
+NOTE_PASSWORD=$(grep -E '^NOTE_PASSWORD=' "$ENV_FILE" | head -1 | cut -d= -f2- | sed -e "s/^['\"]//" -e "s/['\"]\$//")
+[ -n "$NOTE_PASSWORD" ] || { echo "FAIL: NOTE_PASSWORD not found in $ENV_FILE"; exit 1; }
 ok()   { PASS=$((PASS+1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
@@ -29,11 +32,19 @@ code=$(echo "$resp" | head -1 | grep -o "200" | head -1)
 cookie=$(echo "$resp" | grep -io "vn_session=[^;]*" | head -1)
 [ -n "$cookie" ] && ok "POST /api/auth (correct) -> cookie set" || fail "POST /api/auth no cookie"
 
-# 5) 带会话访问受保护 API → 200（验证 Neon 连通）
-code=$(curl -s -o /tmp/notes.json -w "%{http_code}" $BASE/api/notes -H "Cookie: $cookie")
+# 5) 带会话访问受保护 API → 200（验证 DB 连通 + 建表完成）
+TMPFILE=$(mktemp)
+code=$(curl -s -o "$TMPFILE" -w "%{http_code}" $BASE/api/notes -H "Cookie: $cookie")
 [ "$code" = "200" ] && ok "GET /api/notes (auth) -> 200" || fail "GET /api/notes -> $code"
-node -e "const d=require('/tmp/notes.json'); if(!Array.isArray(d.notes)) process.exit(1)" 2>/dev/null \
-  && ok "notes JSON shape ok" || fail "notes JSON shape wrong"
+# 形状断言：有 node 用 JSON.parse 精确验证；宿主机无 node 时退化为 grep 检查
+if command -v node >/dev/null 2>&1; then
+  node -e "const d=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(!Array.isArray(d.notes)) process.exit(1)" "$TMPFILE" 2>/dev/null \
+    && ok "notes JSON shape ok" || fail "notes JSON shape wrong"
+else
+  grep -q '"notes":' "$TMPFILE" \
+    && ok "notes JSON shape ok (grep)" || fail "notes JSON shape wrong (grep)"
+fi
+rm -f "$TMPFILE"
 
 # 6) 无会话访问受保护 API → 401
 code=$(curl -s -o /dev/null -w "%{http_code}" $BASE/api/notes)

@@ -30,9 +30,10 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (only the .env.example template is tracked)
+# env files (only the .env.example / .env.docker.example templates are tracked)
 .env*
 !.env.example
+!.env.docker.example
 
 # internal working docs (never publish)
 国内访问优化.md

@@ -6,7 +6,7 @@
 
 一本随时在线的墨水与纸——为你自己一人而建的 Markdown 笔记本。
 
-*AGPL-3.0 · Next.js 16 · Docker / Vercel 双部署*
+*AGPL-3.0 · Next.js 16 · Vercel / Docker 双部署*
 
 </div>
 
@@ -40,12 +40,12 @@
 - **读，是主角**：阅读模式默认锁定，正文排版逐字打磨过；大纲目录、
   ⌘K 全文跳转、手机/iPad/电脑自适应——你经常拿它看笔记，所以阅读优先。
 - **分享，有期限**：一篇笔记一个链接，可选 1~365 天自动失效，过期即逝，不留痕迹。
-- **数据，攥在手里**：关系数据在 Postgres（Neon 或任意 PG），图片在对象存储；
-  数据库只有两张表、纯 Markdown 文本——你的全部资产随时可导出带走。
+- **数据，攥在手里**：关系数据在 Postgres，图片在对象存储；数据库只有两张表、
+  纯 Markdown 文本——你的全部资产随时可导出带走。
 
 ## 功能一览
 
-| | |
+| 模块 | 能力 |
 |---|---|
 | ✍️ 编辑 | 所见即所得块编辑器 · Markdown 导入导出（单篇/文件夹 zip/全书合并）· 图片/附件上传 · 自动保存（1.5s 防抖 + 乐观锁）· 草稿兜底（IndexedDB） |
 | 📖 阅读 | 阅读锁定 · 大纲目录（TOC）· 全文搜索 + ⌘K 快速跳转 · 响应式三栏 · 图片懒加载 |
@@ -58,7 +58,10 @@
 
 ## 快速开始
 
-### 方式一：一键部署（推荐，约 2 分钟）
+三条路任选其一：Vercel 一键（零运维）、Docker 一键（数据全在本机）、本地开发（改代码）。
+三条路的建表都是全自动的，不需要任何 SQL。
+
+### 方式一：Vercel 一键部署（推荐，约 2 分钟）
 
 **第 1 步**：注册 [Neon](https://neon.tech)（免费），建一个 Project，复制连接串（形如 `postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require`）。
 
@@ -69,43 +72,32 @@
 - `AUTH_SECRET`：`openssl rand -hex 32` 生成（会话签名密钥）
 - `NOTE_PASSWORD`：自己起一个登录密码（单用户）
 
-**第 3 步**：部署完成，打开 Vercel 给的地址即可——数据库表会**自动创建**，无需任何 SQL。
+**第 3 步**：部署完成，打开 Vercel 给的地址即可。
 
 **第 4 步**：放开分享链接——项目 **Settings → Deployment Protection → Vercel Authentication** 切到 **Disabled**。新项目默认开启这层保护：你本人已登录 Vercel 时无感，但发出去的公开分享链接（/p/xxx）任何人都会被 SSO 拦截；应用自带单密码认证，这层是多余的双保险。关闭后边缘生效需几分钟。
 
-#### 可选增强（不配置也完全能用）
+### 方式二：Docker 一键自托管（应用 + 数据库，一条命令）
 
-**① 图片/附件上传 —— Vercel Blob**
+```bash
+cp .env.docker.example .env       # 填两个必填值：NOTE_PASSWORD / AUTH_SECRET
+docker compose up -d --build      # 首次构建几分钟 → http://localhost:3000
+```
 
-1. 项目 → **Storage** 标签 → **Create Database** → 选 **Blob**，命名后创建。
-2. 创建完成页复制 `BLOB_READ_WRITE_TOKEN`，到 **Settings → Environment Variables** 添加
-   （三个环境都勾选）；若 Storage 页面显示 token 已自动注入环境变量，跳过这步。
-3. 改完环境变量**必须 Redeploy 才生效**：**Deployments → 最新一条 → 右上 ⋯ → Redeploy**。
-4. 未配置时上传按钮提示「Blob 存储未配置」，其余功能一切正常。
+应用与 Postgres 17 同栈编排：数据库自动接线，建表全自动，数据存在命名卷 `db-data`，
+升级（`git pull && docker compose up -d --build`）不丢。其他环境变量见
+[可选增强](#可选增强不配置也完全能用)，填进 `.env` 重启即可。
 
-**② 回收站 30 天定时清理 —— CRON_SECRET**
+自托管说明（镜像约 410MB，standalone 输出）：
 
-1. 本机生成随机凭据：`openssl rand -hex 32`。
-2. **Settings → Environment Variables** 添加 `CRON_SECRET`（值为上一步输出），Redeploy。
-3. `vercel.json` 已内置每日 UTC 3 点任务，触发 `/api/cron/cleanup` 时 Vercel 会自动带上
-   `Authorization: Bearer <CRON_SECRET>`。**不设置该变量时清理不生效**（接口一律 401 拒绝）。
+- 机密只做**运行时注入**：`.env` 已被 `.dockerignore` 与 `.gitignore` 排除，不进镜像、不进仓库。
+- `proxy.ts` 登录墙、Cache Components、安全响应头在容器内与 Vercel 行为一致。
+- 想连外部 Postgres/Neon：compose 里把 `DATABASE_URL` 指向外部地址并删掉 `db` 服务。
+- 数据备份/迁移：`docker compose exec db pg_dump -U zhibi zhibi > backup.sql`（用户/库名按 `.env`）。
+- 国内网络：Docker Hub 直连被堵时，先给 Docker daemon 配镜像加速或代理；也可在能出网的机器上
+  `docker buildx build --platform <目标架构> -t zhibi:amd64 --load .` 交叉构建，
+  再 `docker save | ssh <host> docker load` 把镜像搬过去（宿主机零配置改动）。
 
-**③ 每日备份到 GitHub 私有仓 —— BACKUP_TOKEN**
-
-应用内置备份导出接口 `/api/backup/export`（Bearer 凭据隔离：`BACKUP_TOKEN` 优先，
-缺省回落 `CRON_SECRET`）。用一个私有 GitHub 仓库跑定时 Action，每天自动把全量数据
-镜像成 Markdown 目录树提交——`notes/`（笔记/小说/日记）+ `trash/`（回收站）+
-`assets/`（图片附件镜像）+ `manifest.json`，每次历史 commit 都是一个完整快照，
-已删除内容也会在下一次备份时同步清出。配置约 3 分钟（详见
-[docs/backup-example/README.md](docs/backup-example/README.md)）：
-
-1. 应用端设置 `BACKUP_TOKEN`（`openssl rand -hex 32` 生成）→ Redeploy；
-2. 新建一个**私有** GitHub 仓库，把 [`docs/backup-example/`](docs/backup-example/) 的
-   `backup.mjs` 和 `backup.yml` 分别放进仓库根目录与 `.github/workflows/`；
-3. 在该仓库 **Settings → Secrets and variables → Actions** 添加 `APP_URL`（应用地址）
-   与 `BACKUP_TOKEN`（与应用端同值），到 Actions 页手动 Run 一次验证。
-
-### 方式二：本地开发
+### 方式三：本地开发
 
 ```bash
 git clone https://github.com/weisunit/zhibi-note.git
@@ -125,46 +117,53 @@ pnpm dev          # http://localhost:3000
 | `CRON_SECRET` | 回收站清理与备份导出的 Bearer 凭据 |
 | `BACKUP_TOKEN` | 备份导出专用凭据（可选，优先于 `CRON_SECRET`） |
 
-> 5 分钟起步路线：注册 Neon 建库 → `vercel link` 部署 → 控制台填上面变量 →
-> 在 Blob 存储页建 store 取 token。全程无需 SQL，两张表首次请求自动就绪。
+> 本地开发需要连一个 Postgres：注册 Neon 建库、把连接串填进 `DATABASE_URL` 即可，
+> 表首次请求自动创建。
 
-## 部署
+## 可选增强（不配置也完全能用）
 
-### Vercel（推荐，零运维）
+以下三项按需开启；Vercel 与 Docker 部署的差别只在环境变量填到哪里
+（Vercel 填 **Settings → Environment Variables** 后 Redeploy，Docker 填 `.env` 后重启）。
 
-1. Fork 或导入本仓库到 Vercel，填好环境变量即完成。
-2. `vercel.json` 已内置 Cron：每天 UTC 03:00 清理回收站。
-3. 备份（可选）：另建一个私有仓库，用 GitHub Actions 每日调用
-   `/api/backup/export`（Bearer 认证），把笔记树与图片镜像为每日快照。
+**① 图片/附件上传 —— Vercel Blob**
 
-### Docker 自托管
+存储由 Vercel Blob 托管（免费额度），拿到 token 就能用：
 
-```bash
-cp 需要的变量到 .env.docker       # 参见 .env.example
-docker compose up -d --build      # http://localhost:3000
-```
+1. 项目 → **Storage** 标签 → **Create Database** → 选 **Blob**，命名后创建。
+2. 创建完成页复制 `BLOB_READ_WRITE_TOKEN`，填到环境变量（Vercel 三环境都勾选 /
+   Docker 写进 `.env`）；若 Storage 页面显示 token 已自动注入 Vercel 环境变量，跳过这步。
+3. 未配置时上传按钮提示「Blob 存储未配置」，其余功能一切正常。
 
-或手动构建：
+**② 回收站 30 天定时清理 —— CRON_SECRET**
 
-```bash
-docker build -t zhibi:latest .
-docker run -d -p 3000:3000 --env-file .env.docker zhibi:latest
-```
+1. 本机生成随机凭据：`openssl rand -hex 32`，填进 `CRON_SECRET`（填法同上）。
+2. **Vercel**：`vercel.json` 已内置每日 UTC 3 点任务，触发 `/api/cron/cleanup` 时
+   会自动带上 `Authorization: Bearer <CRON_SECRET>`。
+   **Docker**：Vercel Cron 不生效，改宿主机 crontab 每日调
+   `curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:3000/api/cron/cleanup`。
+3. **不设置该变量时清理不生效**（接口一律 401 拒绝匿名触发）。
 
-自托管说明（镜像约 410MB，standalone 输出）：
+**③ 每日备份到 GitHub 私有仓 —— BACKUP_TOKEN**
 
-- 机密只做**运行时注入**，`.env*` 已被 `.dockerignore` 排除，不进镜像。
-- `proxy.ts` 登录墙、Cache Components、安全响应头在容器内与 Vercel 行为一致。
-- Vercel Cron 在自托管不生效——定时清理改由宿主机 crontab 调用：
-  `curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:3000/api/cron/cleanup`
+应用内置备份导出接口 `/api/backup/export`（Bearer 凭据隔离：`BACKUP_TOKEN` 优先，
+缺省回落 `CRON_SECRET`）。用一个私有 GitHub 仓库跑定时 Action，每天自动把全量数据
+镜像成 Markdown 目录树提交——`notes/`（笔记/小说/日记）+ `trash/`（回收站）+
+`assets/`（图片附件镜像）+ `manifest.json`，每次历史 commit 都是一个完整快照，
+已删除内容也会在下一次备份时同步清出。配置约 3 分钟（详见
+[docs/backup-example/README.md](docs/backup-example/README.md)）：
 
-## 技术栈
+1. 应用端设置 `BACKUP_TOKEN`（`openssl rand -hex 32` 生成）并使其生效；
+2. 新建一个**私有** GitHub 仓库，把 [`docs/backup-example/`](docs/backup-example/) 的
+   `backup.mjs` 和 `backup.yml` 分别放进仓库根目录与 `.github/workflows/`；
+3. 在该仓库 **Settings → Secrets and variables → Actions** 添加 `APP_URL`（应用地址，
+   需能被 GitHub Actions 访问）与 `BACKUP_TOKEN`（与应用端同值），到 Actions 页手动
+   Run 一次验证。
+
+## 技术架构
 
 Next.js 16 (App Router · Cache Components · proxy) · React 19 · TypeScript ·
-Tailwind CSS 4 + shadcn/ui · BlockNote 编辑器 · Drizzle ORM · Postgres (Neon) ·
+Tailwind CSS 4 + shadcn/ui · BlockNote 编辑器 · Drizzle ORM · Postgres ·
 Vercel Blob · Docker (standalone)
-
-## 设计速览
 
 ```
 src/
@@ -204,7 +203,7 @@ src/
 ```bash
 pnpm dev            # 开发
 pnpm test           # vitest（字数/分章/md 转换/认证）
-pnpm build          # 生产构建
+pnpm build          # 生产构建（含条件性 schema push）
 bash docker/smoke-test.sh   # Docker 部署冒烟测试（11 项）
 ```
 
