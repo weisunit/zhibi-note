@@ -25,7 +25,8 @@ echo "1/3 push origin (Gitea)..."
 git push origin main
 
 echo "2/3 sync public repo (zhibi-note, open-source mirror)..."
-git fetch public
+# fetch 与 push 同样要走代理（此前 fetch 裸直连，代理抖动即 HTTP2 framing 错误）
+git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 fetch public
 parent=$(git rev-parse public/main 2>/dev/null || true)
 tree=$(git write-tree)
 msg="sync from private repo @ $(git rev-parse --short HEAD)"
@@ -45,7 +46,7 @@ for i in 1 2 3; do
 done
 
 echo "3/3 sync deploy source (zhibi private repo, triggers Vercel deploy)..."
-git fetch deploy
+git -c http.proxy="${HTTPS_PROXY:-http://192.168.3.10:10808}" -c http.version=HTTP/1.1 fetch deploy
 parent=$(git rev-parse deploy/main 2>/dev/null || true)
 tree=$(git write-tree)
 msg="sync from private repo @ $(git rev-parse --short HEAD)"

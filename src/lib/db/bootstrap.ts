@@ -48,6 +48,22 @@ const STATEMENTS: string[] = [
           CHECK (kind IN ('folder', 'novel', 'memo'));
       END IF;
     END $$`,
+  // parent_id 自引用 FK（2026-12-10 迁移）：挡悬空引用；set null 语义见 schema.ts 注释
+  `DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'folders_parent_fk'
+          AND conrelid = 'folders'::regclass
+      ) THEN
+        ALTER TABLE "folders" ADD CONSTRAINT "folders_parent_fk"
+          FOREIGN KEY ("parent_id") REFERENCES "public"."folders"("id")
+          ON DELETE set null ON UPDATE no action;
+      END IF;
+    END $$`,
+  // 树完整性与索引粒度（2026-12-10 迁移）：详见 db-migrations/2026-12-10-tree-integrity.sql
+  `CREATE INDEX IF NOT EXISTS "folders_parent_idx" ON "folders" ("parent_id")`,
+  `CREATE INDEX IF NOT EXISTS "notes_trash_idx" ON "notes" ("deleted_at") WHERE deleted_at IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS "notes_active_folder_idx" ON "notes" ("folder_id") WHERE deleted_at IS NULL`,
 ];
 
 // 已知可安全忽略的建表期错误：约束/表已存在
