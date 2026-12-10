@@ -12,6 +12,8 @@
 
 ---
 
+![三栏工作台 · 阅读模式](docs/screenshots/workspace-reading.png)
+
 执笔是一个**单用户** Markdown 笔记软件：单密码进门，进门就是一张干净的纸；
 写完即存，翻开即读。它不打算做团队协作、不打算做数据库管理，
 它只想把「写字」和「读字」这两件事做到足够好。
@@ -21,6 +23,15 @@
 - 📝 **笔记**——嵌套文件夹、所见即所得编辑、公开分享
 - 📖 **小说**——章节自动编号、写作统计、Zen 沉浸写作、分屏对照、txt 进出
 - 📝 **日记**——flomo 式时间流、月历与热力图、`#标签`过滤、随手记
+
+<p>
+  <img src="docs/screenshots/workspace-edit.png" width="49%" alt="所见即所得编辑器" />
+  <img src="docs/screenshots/novel.png" width="49%" alt="小说写作模块" />
+</p>
+<p>
+  <img src="docs/screenshots/memos.png" width="49%" alt="日记 · 时间流与热力图" />
+  <img src="docs/screenshots/public-share.png" width="49%" alt="公开分享页" />
+</p>
 
 ## 为什么是它
 

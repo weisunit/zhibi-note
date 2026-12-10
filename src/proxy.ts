@@ -45,10 +45,29 @@ export function proxy(request: NextRequest) {
   return NextResponse.redirect(loginUrl);
 }
 
-/** 校验分享 slug 对应的笔记存在且公开 */
+/** 校验分享 slug 对应的笔记存在且公开。
+ * 驱动跟随 DATABASE_DRIVER：默认 Neon（serverless）；=pg 时任意 Postgres
+ * （此前硬编码 Neon，自托管 pg 模式下公开分享页会全部 404）。 */
 async function checkSlugExists(slug: string): Promise<NextResponse> {
   const url = process.env.DATABASE_URL;
   if (!url) return NextResponse.next();
+
+  if (process.env.DATABASE_DRIVER === "pg") {
+    const { Pool } = await import("pg");
+    const pool = new Pool({ connectionString: url });
+    try {
+      const res = await pool.query(
+        "SELECT 1 FROM notes WHERE slug = $1 AND is_public = true AND deleted_at IS NULL AND (share_expires_at IS NULL OR share_expires_at > now()) LIMIT 1",
+        [slug],
+      );
+      if (res.rows.length === 0) {
+        return NextResponse.json({ error: "not found" }, { status: 404 });
+      }
+      return NextResponse.next();
+    } finally {
+      await pool.end();
+    }
+  }
 
   const db = drizzle(neon(url), { schema: { notes } });
   const [row] = await db

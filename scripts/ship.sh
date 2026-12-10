@@ -1,0 +1,39 @@
+#!/bin/bash
+# 一条龙出货：推私有仓(origin=Gitea) → 同步公开仓(public=zhibi-note, 快照链)。
+# 公开仓 push 会自动触发 Vercel 生产部署（git connect 已建立）。
+# 防泄漏用 python 精确匹配：本机 grep 是 ugrep，中文文件名正则不可靠。
+set -e
+cd "$(dirname "$0")/.."
+
+leaked=$(git ls-files | python3 -c "
+import sys
+keys = ['规划', '审查', '经验', '优化']
+hits = []
+for p in sys.stdin.read().splitlines():
+    if any(k in p for k in keys):
+        hits.append(p)
+    elif p.endswith('.env') or (p.startswith('.env.') and p != '.env.example'):
+        hits.append(p)
+print(';'.join(hits))
+")
+if [ -n "$leaked" ]; then
+  echo "ABORT: 内部文件出现在跟踪列表：$leaked" >&2
+  exit 1
+fi
+
+echo "1/2 push origin (Gitea)..."
+git push origin main
+
+echo "2/2 sync public repo (zhibi-note, triggers Vercel deploy)..."
+git fetch public
+parent=$(git rev-parse public/main 2>/dev/null || true)
+tree=$(git write-tree)
+msg="sync from private repo @ $(git rev-parse --short HEAD)"
+if [ -n "$parent" ]; then
+  commit=$(printf '%s' "$msg" | git commit-tree "$tree" -p "$parent")
+  git push public "${commit}:refs/heads/main"
+else
+  commit=$(printf '%s' "$msg" | git commit-tree "$tree")
+  git push public "${commit}:refs/heads/main" --force
+fi
+echo "done. public snapshot: $(git rev-parse --short "$commit") → Vercel building"
