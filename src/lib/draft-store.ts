@@ -1,9 +1,4 @@
-/**
- * IndexedDB 本地草稿兜底（仅小说章节启用）：
- * 编辑器输入时写副本；打开章节时若本地草稿比数据库新则提示恢复。
- * 浏览器外（SSR）安全退化为 no-op。
- */
-
+/** 本地未同步的编辑副本。旧版草稿没有 token，仍可读取。 */
 const DB_NAME = "vn-drafts";
 const STORE = "drafts";
 
@@ -12,6 +7,10 @@ export type Draft = {
   title: string;
   contentMd: string;
   savedAt: number;
+  token?: string;
+  expectedUpdatedAt?: string;
+  folderId?: string | null;
+  pending?: boolean;
 };
 
 function db(): Promise<IDBDatabase | null> {
@@ -31,14 +30,15 @@ function db(): Promise<IDBDatabase | null> {
 
 export async function putDraft(draft: Draft): Promise<void> {
   const d = await db();
-  if (!d) return;
-  await new Promise<void>((resolve) => {
+  if (!d) throw new Error("无法写入本地草稿");
+  await new Promise<void>((resolve, reject) => {
     const tx = d.transaction(STORE, "readwrite");
     tx.objectStore(STORE).put(draft);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
+    tx.onabort = () => reject(tx.error);
   });
   d.close();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("vn-drafts-change"));
 }
 
 export async function getDraft(noteId: string): Promise<Draft | null> {
@@ -54,14 +54,55 @@ export async function getDraft(noteId: string): Promise<Draft | null> {
   return result;
 }
 
-export async function clearDraft(noteId: string): Promise<void> {
+export async function clearDraft(draft: Draft): Promise<void> {
   const d = await db();
   if (!d) return;
   await new Promise<void>((resolve) => {
     const tx = d.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).delete(noteId);
+    // 在同一事务内比对，旧请求不能清掉另一个编辑器刚写的草稿。
+    const store = tx.objectStore(STORE);
+    const req = store.get(draft.noteId);
+    req.onsuccess = () => {
+      const current = req.result as Draft | undefined;
+      if (current && current.token === draft.token && current.savedAt === draft.savedAt) {
+        store.delete(draft.noteId);
+      }
+    };
     tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
+    tx.onabort = () => resolve();
   });
   d.close();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("vn-drafts-change"));
+}
+
+export async function listDrafts(): Promise<Draft[]> {
+  const d = await db();
+  if (!d) return [];
+  try {
+    return await new Promise<Draft[]>((resolve, reject) => {
+      const req = d.transaction(STORE).objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } finally { d.close(); }
+}
+
+/** 在途响应只更新同一份草稿的排队状态，不能覆盖其他标签页的新输入。 */
+export async function markPending(draft: Draft) {
+  const d = await db();
+  if (!d) throw new Error("本地存储不可用");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = d.transaction(STORE, "readwrite");
+      const s = tx.objectStore(STORE);
+      const req = s.get(draft.noteId);
+      req.onsuccess = () => {
+        if (req.result?.token === draft.token) s.put({ ...draft, pending: true });
+        else tx.abort();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("vn-drafts-change"));
+  } finally { d.close(); }
 }

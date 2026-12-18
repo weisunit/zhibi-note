@@ -1,6 +1,8 @@
 "use client";
 
-import { Monitor, Moon, Sun } from "lucide-react";
+import { useState } from "react";
+import { DataDialog } from "./workspace/data-dialog";
+import { HardDrive, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Settings } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -27,12 +29,15 @@ const LINE_HEIGHTS = [
 
 /** 设置面板：颜色主题色板 + 外观 + 写作偏好（字体/行高） */
 export function SettingsPanel() {
+  const [dataOpen, setDataOpen] = useState(false);
+  const [open, setOpen] = useState(false);
   const { theme, setTheme } = useTheme();
   const { color, setColor } = useThemeColor();
   const { pref, setPref } = useWritingPref();
 
   return (
-    <Popover>
+    <>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -138,8 +143,14 @@ export function SettingsPanel() {
               </div>
             </div>
           </section>
+          <button className="flex w-full items-center gap-2 rounded-lg border p-2 text-sm hover:bg-muted"
+            onClick={() => { setOpen(false); setDataOpen(true); }}>
+            <HardDrive className="size-4" />离线与备份
+          </button>
         </div>
       </PopoverContent>
     </Popover>
+    {dataOpen && <DataDialog close={() => setDataOpen(false)} />}
+    </>
   );
 }

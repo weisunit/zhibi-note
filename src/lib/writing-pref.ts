@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 /** 写作偏好：中文字体（黑体/宋体）与行高三档，应用到编辑器与阅读模式 */
 export type WritingFont = "sans" | "serif";
@@ -15,9 +15,28 @@ const KEY = "vn-writing-pref";
 
 const DEFAULTS: WritingPref = { font: "sans", lineHeight: "normal" };
 
-function read(): WritingPref {
+const CHANGE = "vn-writing-pref-change";
+let fallback: string | null = null;
+
+function subscribe(refresh: () => void) {
+  window.addEventListener("storage", refresh);
+  window.addEventListener(CHANGE, refresh);
+  return () => {
+    window.removeEventListener("storage", refresh);
+    window.removeEventListener(CHANGE, refresh);
+  };
+}
+
+function snapshot() {
   try {
-    const raw = localStorage.getItem(KEY);
+    return fallback ?? localStorage.getItem(KEY);
+  } catch {
+    return fallback;
+  }
+}
+
+export function parseWritingPref(raw: string | null): WritingPref {
+  try {
     if (!raw) return DEFAULTS;
     const v = JSON.parse(raw) as Partial<WritingPref>;
     return {
@@ -41,23 +60,19 @@ function apply(pref: WritingPref) {
 
 /** 写作偏好 hook：读取/修改均立即持久化并应用 */
 export function useWritingPref() {
-  const [pref, setPrefState] = useState<WritingPref>(DEFAULTS);
-
-  useEffect(() => {
-    const saved = read();
-    setPrefState(saved);
-    apply(saved);
-  }, []);
+  const raw = useSyncExternalStore(subscribe, snapshot, () => null);
+  const pref = useMemo(() => parseWritingPref(raw), [raw]);
+  useEffect(() => apply(pref), [pref]);
 
   const setPref = useCallback((patch: Partial<WritingPref>) => {
-    setPrefState((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(next));
-      } catch {}
-      apply(next);
-      return next;
-    });
+    const next = JSON.stringify({ ...parseWritingPref(snapshot()), ...patch });
+    try {
+      localStorage.setItem(KEY, next);
+      fallback = null;
+    } catch {
+      fallback = next;
+    }
+    window.dispatchEvent(new Event(CHANGE));
   }, []);
 
   return { pref, setPref };

@@ -1,5 +1,7 @@
 "use client";
 
+import { StoryLibrary } from "./story-library";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
@@ -7,13 +9,10 @@ import {
   Download,
   FilePlus2,
   FileText,
-  Folder,
-  FolderOpen,
   Lightbulb,
   Loader2,
   MoreHorizontal,
   Pencil,
-  PenLine,
   Plus,
   Search,
   SearchX,
@@ -42,27 +41,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  useNotes,
-  type FolderMeta,
-  type NoteMeta,
-} from "@/components/workspace/notes-provider";
-import { FolderRow } from "@/components/workspace/note-list-panel";
+import { useNotes, type FolderMeta, type NoteMeta } from "@/components/workspace/notes-provider";
+import { FolderRow } from "./folder-row";
 import {
   BODY_SECTION,
+  chapterNum,
   NOVEL_KIND,
   collectSubtreeIds,
   findBodyFolder,
   nextChapterTitle,
 } from "@/lib/novel";
-import {
-  downloadFolderZip,
-  downloadNote,
-  downloadNovelZip,
-  exportNovelMerged,
-} from "@/lib/export";
+import { downloadFolderZip, downloadNovelZip, exportNovelMerged } from "@/lib/export";
 import { todayDelta } from "@/lib/stats";
 import { cn } from "@/lib/utils";
+import { CreateNovelDialog, EditNovelDialog, SimpleDialog } from "./novel-dialogs";
+import { NovelNoteItem } from "./novel-note-item";
 
 const EXPANDED_KEY = "vn-novels-expanded";
 const TXT_MAX_BYTES = 10 * 1024 * 1024;
@@ -70,12 +63,6 @@ const TXT_MAX_BYTES = 10 * 1024 * 1024;
 function formatWords(n: number): string {
   if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`;
   return `${n} 字`;
-}
-
-/** 章节编号数值（第003章 → 3），无编号返回 null */
-function chapterNum(title: string): number | null {
-  const m = /^第(\d+)章/.exec(title.trim());
-  return m ? Number(m[1]) : null;
 }
 
 /** 正文倒序：编号大的在前（网文写作习惯：最新章在最上），无编号的排末尾 */
@@ -91,29 +78,14 @@ function sortChaptersDesc(list: NoteMeta[]): NoteMeta[] {
   });
 }
 
-function formatRelative(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return "刚刚";
-  if (min < 60) return `${min} 分钟前`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr} 小时前`;
-  return new Date(iso).toLocaleDateString("zh-CN", {
-    month: "short",
-    day: "numeric",
-  });
-}
-
 /** 中栏小说视图：新建向导 + 小说树（全书字数/写新章节/txt 导入/全书导出） */
 export function NovelPanel() {
   const {
     folders,
     notes,
     loading,
-    select,
     createNovel,
     createNote,
-    deleteNote,
     renameFolder,
     removeFolder,
     refresh,
@@ -182,28 +154,15 @@ export function NovelPanel() {
     });
   };
 
-  const novelRoots = folders.filter((f) => f.kind === NOVEL_KIND);
-
-  /** 一本小说的子树数据：直属笔记、全书字数、正文文件夹、章节数 */
-  function novelOf(root: FolderMeta) {
-    const ids = collectSubtreeIds(folders, root.id);
-    const notesIn = notes.filter((n) => n.folderId && ids.has(n.folderId));
-    const words = folders
-      .filter((f) => ids.has(f.id) && f.words !== undefined)
-      .reduce((sum, f) => sum + (f.words ?? 0), 0);
-    const body = findBodyFolder(root.id, folders);
-    const chapters = body
-      ? notesIn.filter((n) => n.folderId === body.id)
-      : [];
-    return { ids, notesIn, words, body, chapters };
-  }
+  const novelRoots = useMemo(
+    () => folders.filter((f) => f.kind === NOVEL_KIND),
+    [folders],
+  );
 
   // 今日字数：每本小说对当日快照求差（lib/stats IndexedDB）
-  // 依赖收敛到 folders/notes（novelRoots 在渲染体内重建，入依赖会无限循环）
   const wordsByNovel = useMemo(() => {
-    const roots = folders.filter((f) => f.kind === NOVEL_KIND);
     const m = new Map<string, number>();
-    roots.forEach((root) => {
+    novelRoots.forEach((root) => {
       const ids = collectSubtreeIds(folders, root.id);
       const words = folders
         .filter((f) => ids.has(f.id) && f.words !== undefined)
@@ -211,7 +170,19 @@ export function NovelPanel() {
       m.set(root.id, words);
     });
     return m;
-  }, [folders, notes]);
+  }, [folders, novelRoots]);
+
+  /** 一本小说的子树数据：直属笔记、全书字数、正文文件夹、章节数 */
+  function novelOf(root: FolderMeta) {
+    const ids = collectSubtreeIds(folders, root.id);
+    const notesIn = notes.filter((n) => n.folderId && ids.has(n.folderId));
+    const words = wordsByNovel.get(root.id) ?? 0;
+    const body = findBodyFolder(root.id, folders);
+    const chapters = body
+      ? notesIn.filter((n) => n.folderId === body.id)
+      : [];
+    return { notesIn, words, chapters };
+  }
 
   const todayWordsRef = useRef<Record<string, number>>({});
 
@@ -241,16 +212,13 @@ export function NovelPanel() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
-    return notes.filter(
-      (n) => {
-        const root = novelRoots.find((r) =>
-          collectSubtreeIds(folders, r.id).has(n.folderId ?? ""),
-        );
-        return root && (n.title.toLowerCase().includes(q) || n.excerpt.toLowerCase().includes(q));
-      },
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, notes, folders]);
+    const ids = new Set<string>();
+    for (const root of novelRoots) {
+      for (const id of collectSubtreeIds(folders, root.id)) ids.add(id);
+    }
+    return notes.filter((n) => ids.has(n.folderId ?? "") &&
+      (n.title.toLowerCase().includes(q) || n.excerpt.toLowerCase().includes(q)));
+  }, [query, notes, folders, novelRoots]);
 
   /** 「写新章节」：正文文件夹内自动递增编号 */
   const handleNewChapter = async (rootId: string) => {
@@ -470,7 +438,7 @@ export function NovelPanel() {
           {!loading &&
             !filtered &&
             novelRoots.map((root) => {
-              const { ids, notesIn, words, body, chapters } = novelOf(root);
+              const { notesIn, words, chapters } = novelOf(root);
               const isExpanded = expanded.has(root.id);
               const importingThis = importing === root.id;
 
@@ -612,6 +580,7 @@ export function NovelPanel() {
                   {/* 子树：完整文件夹功能（新建笔记/子文件夹/导入/导出/重命名/删除） */}
                   {isExpanded && (
                     <div>
+                      <StoryLibrary root={root} items={notesIn} />
                       {folders
                         .filter((f) => f.parentId === root.id)
                         .map((sub) => {
@@ -780,298 +749,5 @@ export function NovelPanel() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  );
-}
-
-/** 小说章节条目：打开 + 导出 .md / .txt + 删除 */
-function NovelNoteItem({ note }: { note: NoteMeta }) {
-  const { selectedId, select, deleteNote } = useNotes();
-  const active = selectedId === note.id;
-  const title = note.title.trim() || "无标题";
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => select(note.id)}
-      onKeyDown={(e) => e.key === "Enter" && select(note.id)}
-      className={cn(
-        "group relative flex w-full cursor-pointer items-center justify-between gap-1 rounded-lg text-left transition-colors",
-        "pl-10 pr-1.5 py-2",
-        active
-          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-          : "hover:bg-muted/70",
-      )}
-    >
-      {active && (
-        <span className="absolute inset-y-1.5 left-1.5 w-0.5 rounded-full bg-primary" />
-      )}
-      <span className="truncate text-[13px] font-medium">{title}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground/70 group-hover:hidden">
-        {formatRelative(note.updatedAt)}
-      </span>
-      <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              title="更多操作"
-              onClick={(e) => e.stopPropagation()}
-              className="rounded-md p-1.5 text-muted-foreground/60 hover:bg-accent hover:text-accent-foreground"
-            >
-              <MoreHorizontal className="size-3.5" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-40">
-            <DropdownMenuItem onClick={() => void downloadNote(note)}>
-              <Download className="mr-2 size-3.5" />
-              导出 .md
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void exportTxt(note)}>
-              <Download className="mr-2 size-3.5" />
-              导出 .txt
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onClick={() => void deleteNote(note.id)}
-            >
-              <Trash2 className="mr-2 size-3.5" />
-              移入回收站
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <button
-          type="button"
-          title="移入回收站"
-          onClick={(e) => {
-            e.stopPropagation();
-            void deleteNote(note.id);
-          }}
-          className="rounded-md p-1.5 text-muted-foreground/60 hover:bg-destructive/10 hover:text-destructive"
-        >
-          <Trash2 className="size-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** 单章导出 txt：按需拉全文 → mdToTxt → 下载 */
-async function exportTxt(note: NoteMeta) {
-  const { mdToTxt } = await import("@/lib/md-to-txt");
-  let contentMd = note.contentMd;
-  if (contentMd === undefined) {
-    const res = await fetch(`/api/notes/${note.id}`);
-    if (!res.ok) return;
-    const { note: full } = (await res.json()) as { note: NoteMeta };
-    contentMd = full.contentMd ?? "";
-  }
-  const txt = mdToTxt(contentMd);
-  const name = (note.title.trim() || "无标题").replace(/[\\/:*?"<>|\n]/g, "-");
-  const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${name}.txt`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/** 新建小说向导：名称 + 简介 + 预估字数 */
-function CreateNovelDialog({
-  onClose,
-  onSubmit,
-}: {
-  onClose: () => void;
-  onSubmit: (
-    name: string,
-    intro: string,
-    targetWords: number | null,
-  ) => Promise<boolean>;
-}) {
-  const [name, setName] = useState("");
-  const [intro, setIntro] = useState("");
-  const [target, setTarget] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const parsedTarget = /^\d+$/.test(target.trim())
-    ? Number(target.trim())
-    : null;
-
-  return (
-    <AlertDialog open onOpenChange={(v) => !v && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>新建小说</AlertDialogTitle>
-          <AlertDialogDescription>
-            将自动创建「参考资料 / 大纲 / 设定 / 正文」结构与起步模板。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="space-y-3">
-          <Input
-            autoFocus
-            value={name}
-            placeholder="小说名"
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) =>
-              e.key === "Enter" &&
-              !busy &&
-              name.trim() &&
-              void onSubmit(name.trim(), intro.trim(), parsedTarget)
-            }
-          />
-          <textarea
-            value={intro}
-            placeholder="一句话简介（选填，会写进总大纲）"
-            onChange={(e) => setIntro(e.target.value)}
-            rows={2}
-            className="w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          />
-          <Input
-            value={target}
-            inputMode="numeric"
-            placeholder="预估总字数（选填，如 300000）"
-            onChange={(e) => setTarget(e.target.value.replace(/[^\d]/g, ""))}
-          />
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={!name.trim() || busy}
-            onClick={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              const ok = await onSubmit(
-                name.trim(),
-                intro.trim(),
-                parsedTarget,
-              );
-              setBusy(ok === false);
-            }}
-          >
-            {busy ? <Loader2 className="size-4 animate-spin" /> : "创建"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-/** 编辑书籍信息：名称 / 简介 / 预估字数 */
-function EditNovelDialog({
-  novel,
-  onClose,
-  onSubmit,
-}: {
-  novel: FolderMeta;
-  onClose: () => void;
-  onSubmit: (
-    name: string,
-    intro: string,
-    targetWords: number | null,
-  ) => Promise<boolean>;
-}) {
-  const [name, setName] = useState(novel.name);
-  const [intro, setIntro] = useState(novel.meta?.intro ?? "");
-  const [target, setTarget] = useState(
-    novel.meta?.targetWords ? String(novel.meta.targetWords) : "",
-  );
-  const [busy, setBusy] = useState(false);
-
-  const parsedTarget = /^\d+$/.test(target.trim())
-    ? Number(target.trim())
-    : null;
-
-  return (
-    <AlertDialog open onOpenChange={(v) => !v && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>编辑书籍信息</AlertDialogTitle>
-        </AlertDialogHeader>
-        <div className="space-y-3">
-          <Input
-            autoFocus
-            value={name}
-            placeholder="小说名"
-            onChange={(e) => setName(e.target.value)}
-          />
-          <textarea
-            value={intro}
-            placeholder="一句话简介"
-            rows={2}
-            onChange={(e) => setIntro(e.target.value)}
-            className="w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          />
-          <Input
-            value={target}
-            inputMode="numeric"
-            placeholder="预估总字数（选填，如 300000）"
-            onChange={(e) => setTarget(e.target.value.replace(/[^\d]/g, ""))}
-          />
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={!name.trim() || busy}
-            onClick={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              const ok = await onSubmit(name.trim(), intro.trim(), parsedTarget);
-              setBusy(ok === false);
-            }}
-          >
-            {busy ? <Loader2 className="size-4 animate-spin" /> : "保存"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-/** 通用单输入对话框（重命名等） */
-function SimpleDialog({
-  title,
-  placeholder,
-  value,
-  onChange,
-  onClose,
-  onSubmit,
-}: {
-  title: string;
-  placeholder: string;
-  value: string;
-  onChange: (v: string) => void;
-  onClose: () => void;
-  onSubmit: () => Promise<void> | void;
-}) {
-  // busy 门禁防 Enter 连按/按钮双触发重复提交（P2-24）
-  const [busy, setBusy] = useState(false);
-  const submit = () => {
-    if (busy || !value.trim()) return;
-    setBusy(true);
-    void Promise.resolve(onSubmit()).finally(() => setBusy(false));
-  };
-  return (
-    <AlertDialog open onOpenChange={(v) => !v && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <Input
-          autoFocus
-          value={value}
-          placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-        />
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction disabled={!value.trim() || busy} onClick={submit}>
-            确定
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

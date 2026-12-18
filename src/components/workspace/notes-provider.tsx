@@ -5,12 +5,19 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { cached as offlineRead, enqueue, LOCAL, offlineId, localNote, type Catalog } from "@/lib/offline";
+import { listDrafts } from "@/lib/draft-store";
+import { SyncStatus } from "./sync-status";
+import { buildLinks, noteRefs, type NoteRef } from "@/lib/note-links";
+import { storyKind, type StoryKind } from "@/lib/story";
+import { countWords } from "@/lib/excerpt";
+import { fetchNoteList } from "@/lib/note-list";
 import { excerptOf } from "@/lib/excerpt";
-import { readLastEdit } from "@/lib/last-edit";
 import {
   MEMO_KIND,
   collectSubtreeIds,
@@ -24,6 +31,9 @@ export type NoteMeta = {
   title: string;
   contentMd?: string;
   excerpt: string;
+  refs?: NoteRef[];
+  storyKind?: StoryKind;
+  wordCount?: number;
   isPublic: boolean;
   slug: string | null;
   shareExpiresAt: string | null;
@@ -62,6 +72,7 @@ export type WorkspaceView = "notes" | "novels" | "memos" | "trash";
 export { MEMO_KIND };
 
 type NotesStore = {
+  links: ReturnType<typeof buildLinks>;
   view: WorkspaceView;
   setView: (view: WorkspaceView) => void;
   notes: NoteMeta[];
@@ -72,7 +83,7 @@ type NotesStore = {
   loading: boolean;
   select: (id: string | null) => void;
   refresh: () => Promise<void>;
-  createNote: (folderId?: string | null, title?: string) => Promise<NoteMeta | null>;
+  createNote: (folderId?: string | null, title?: string, contentMd?: string, open?: boolean) => Promise<NoteMeta | null>;
   /** 日记容器惰性创建（无则建 kind=memo 容器），返回容器 */
   ensureMemoContainer: () => Promise<FolderMeta | null>;
   /** 新建小说项目（根+四子结构+模板），返回小说根文件夹 */
@@ -81,7 +92,7 @@ type NotesStore = {
     intro?: string,
     targetWords?: number,
   ) => Promise<FolderMeta | null>;
-  deleteNote: (id: string) => Promise<void>;
+  deleteNote: (id: string) => Promise<boolean>;
   restoreNote: (
     id: string,
   ) => Promise<{ ok: boolean; blockedRoot?: { id: string; name: string } }>;
@@ -114,6 +125,10 @@ const NotesContext = createContext<NotesStore | null>(null);
 
 export { excerptOf };
 
+function summarize(md: string) {
+  return { excerpt: excerptOf(md.slice(0, 200)), refs: noteRefs(md), storyKind: storyKind(md), wordCount: countWords(md) };
+}
+
 /** 登录跳转后 cookie 应用存在短暂竞态，401 时自动重试一次 */
 async function fetchAuthed(input: string, retryDelayMs = 600): Promise<Response | null> {
   let res = await fetch(input);
@@ -122,13 +137,6 @@ async function fetchAuthed(input: string, retryDelayMs = 600): Promise<Response 
     res = await fetch(input);
   }
   return res.ok ? res : null;
-}
-
-async function fetchList(trash: boolean): Promise<NoteMeta[] | null> {
-  const res = await fetchAuthed(`/api/notes${trash ? "?trash=1" : ""}`);
-  if (!res) return null;
-  const data = (await res.json()) as { notes: NoteMeta[] };
-  return data.notes;
 }
 
 async function fetchFolders(trash: boolean): Promise<FolderMeta[] | null> {
@@ -149,23 +157,15 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
 
-  useEffect(() => {
-    const saved = localStorage.getItem("vn-view");
-    if (
-      saved === "notes" ||
-      saved === "novels" ||
-      saved === "memos" ||
-      saved === "trash"
-    ) {
-      setViewState(saved);
-    }
-  }, []);
+  const [fulls, setFulls] = useState<Record<string, NoteFull>>({});
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [trash, setTrash] = useState<NoteMeta[]>([]);
   const [folders, setFolders] = useState<FolderMeta[]>([]);
+  const links = useMemo(() => buildLinks(notes, folders), [notes, folders]);
   const [trashedFolders, setTrashedFolders] = useState<FolderMeta[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
   /** 续写恢复只在首次加载时执行一次 */
   const restoredRef = useRef(false);
 
@@ -179,7 +179,7 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /** 日记容器惰性创建：首次进入日记视图时若无容器则自动建（kind=memo） */
-  // single-flight：桌面+手机双渲染实例并发调用时共享同一在途请求，
+  // 多个调用者共享同一在途请求，
   // 避免两次 POST 创建出两个互相不可见的「日记」容器（P0-5）
   const memoContainerFlight = useRef<Promise<FolderMeta | null> | null>(null);
   const ensureMemoContainer = useCallback(async (): Promise<FolderMeta | null> => {
@@ -208,13 +208,42 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const [active, trashed, activeFolders, trashedFoldersRes] =
+      const [onlineNotes, trashed, onlineFolders, trashedFoldersRes] =
         await Promise.all([
-          fetchList(false),
-          fetchList(true),
+          fetchNoteList(false, fetchAuthed),
+          fetchNoteList(true, fetchAuthed),
           fetchFolders(false),
           fetchFolders(true),
-        ]);
+        ]).catch(() => [null, null, null, null] as const);
+      // 仅网络中断可使用本机缓存。登录过期等 HTTP 错误不可回退。
+      const fallback = !navigator.onLine && !onlineNotes
+        ? await offlineRead<Catalog>("catalog").catch(() => null) : null;
+      const active = onlineNotes ?? fallback?.notes;
+      const activeFolders = onlineFolders ?? fallback?.folders;
+      const queued = (await listDrafts().catch(() => [])).filter(d => d.pending);
+      if (queued.length) {
+        setFulls(prev => {
+          const next = { ...prev };
+          for (const d of queued) {
+            if (d.expectedUpdatedAt === LOCAL || fallback) {
+              next[d.noteId] = { ...localNote(d), ...prev[d.noteId], title: d.title, contentMd: d.contentMd };
+            }
+          }
+          return next;
+        });
+      }
+      if (active) {
+        const ids = new Set(active.map(n => n.id));
+        for (const draft of queued) {
+          if (draft.expectedUpdatedAt === LOCAL && !ids.has(draft.noteId)) {
+            active.unshift({ ...localNote(draft), ...summarize(draft.contentMd) });
+          } else if (fallback) {
+            const item = active.find(n => n.id === draft.noteId);
+            if (item) Object.assign(item, { title: draft.title, contentMd: draft.contentMd }, summarize(draft.contentMd));
+          }
+        }
+      }
+      setListFailed(!fallback && (!active || !trashed || !activeFolders || !trashedFoldersRes));
       if (active) setNotes(active);
       if (trashed) setTrash(trashed);
       if (activeFolders) setFolders(activeFolders);
@@ -224,8 +253,17 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
       // 为空时不清掉现场选择（P2-26），留待下次成功加载再恢复
       if (!restoredRef.current && active) {
         restoredRef.current = true;
-        const savedView = localStorage.getItem("vn-view");
-        const viewedId = localStorage.getItem("vn-selected");
+        let savedView, viewedId;
+        try {
+          savedView = localStorage.getItem("vn-view") ?? "notes";
+          viewedId = localStorage.getItem("vn-selected");
+        } catch {
+          return;
+        }
+        if (savedView === "notes" || savedView === "novels" ||
+            savedView === "memos" || savedView === "trash") {
+          setViewState(savedView);
+        }
         if (viewedId && savedView !== "trash") {
           const meta = active?.find((n) => n.id === viewedId && !n.deletedAt);
           if (!meta) {
@@ -265,24 +303,24 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const createNote = useCallback(
-    async (folderId?: string | null, title?: string) => {
-      const res = await fetch("/api/notes", {
+    async (folderId?: string | null, title = "", contentMd = "", open = true) => {
+      // 重放创建请求沿用同一 ID，即使服务端已提交但响应丢失也不会创建两份。
+      const id = offlineId();
+      const body = { id, title, contentMd, folderId: folderId ?? null };
+      const res = navigator.onLine ? await fetch("/api/notes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title ?? "",
-          ...(folderId ? { folderId } : {}),
-        }),
-      });
-      if (!res.ok) return null;
-      const { note } = (await res.json()) as { note: NoteMeta };
-      const { contentMd: _empty, ...meta } = note; // 摘要列表不存全文
-      setNotes((prev) => [{ ...meta, excerpt: "" }, ...prev]);
+        body: JSON.stringify(body),
+      }).catch(() => null) : null;
+      if (res && !res.ok) return null;
+      const note: NoteFull = res ? (await res.json()).note : await enqueue({ ...body, updatedAt: LOCAL });
+      setNotes((prev) => [{ ...note, ...summarize(note.contentMd) }, ...prev]);
       // 新建章节直接进全文缓存（保存后 patchLocal 补建前阅读会空白）
       setFulls((prev) => ({
         ...prev,
-        [note.id]: { ...meta, contentMd: _empty ?? "" } as NoteFull,
+        [note.id]: note,
       }));
+      if (!open) return note;
       select(note.id);
       // 创建后按归属停留：小说子树→小说视图，日记容器→日记视图，其余→笔记视图
       const memoRoot = folders.find((f) => f.kind === MEMO_KIND);
@@ -326,7 +364,7 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
   const deleteNote = useCallback(
     async (id: string) => {
       const res = await fetch(`/api/notes/${id}`, { method: "DELETE" });
-      if (!res.ok) return;
+      if (!res.ok) return false;
       // updater 外先取（StrictMode 下 updater 可能重放，updater 内 setTrash 会双写）
       const removed = notes.find((n) => n.id === id);
       if (removed) {
@@ -343,12 +381,10 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
         delete next[id];
         return next;
       });
-      setSelectedId((cur) => {
-        if (cur === id) select(null);
-        return cur;
-      });
+      if (selectedId === id) select(null);
+      return true;
     },
-    [notes, select],
+    [notes, select, selectedId],
   );
 
   /** 恢复单条笔记；父级仍在回收站时返回 blockedRoot（409），
@@ -370,7 +406,7 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
       setTrash((prev) => prev.filter((n) => n.id !== id));
       setNotes((prev) =>
         [
-          { ...meta, excerpt: excerptOf((contentMd ?? "").slice(0, 200)) },
+          { ...meta, ...summarize(contentMd ?? "") },
           ...prev.filter((n) => n.id !== id),
         ].sort(
           (a, b) =>
@@ -553,7 +589,7 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
           const { contentMd, ...meta } = note; // 摘要列表不存全文
           created.push({
             ...meta,
-            excerpt: excerptOf((contentMd ?? "").slice(0, 200)),
+            ...summarize(contentMd ?? ""),
           });
           ok += 1;
         } catch {}
@@ -590,23 +626,34 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
   );
 
   /** 全文缓存：按需拉取（去重）+ 保存后同步，阅读渲染从此取内容 */
-  const [fulls, setFulls] = useState<Record<string, NoteFull>>({});
   const fullsRef = useRef(fulls);
-  fullsRef.current = fulls;
+  useLayoutEffect(() => {
+    fullsRef.current = fulls;
+  }, [fulls]);
+  const pending = useRef(new Map<string, Promise<NoteFull | null>>());
 
   const loadFull = useCallback(async (id: string): Promise<NoteFull | null> => {
     const cached = fullsRef.current[id];
     if (cached) return cached;
-    const res = await fetch(`/api/notes/${id}`);
-    if (!res.ok) return null;
-    const { note } = (await res.json()) as { note: NoteFull };
-    setFulls((prev) => ({ ...prev, [id]: note }));
-    return note;
+    const existing = pending.current.get(id);
+    if (existing) return existing;
+    const request = (async () => {
+      const res = navigator.onLine ? await fetch(`/api/notes/${id}`).catch(() => null) : null;
+      if (res && !res.ok) return null;
+      const note: NoteFull | null = res ? (await res.json()).note : await offlineRead<NoteFull>(id);
+      if (!note) return null;
+      // 迟到的读取不能回滚在请求期间已写入的正文。
+      setFulls((prev) => prev[id] ? prev : { ...prev, [id]: note });
+      return fullsRef.current[id] ?? note;
+    })().finally(() => pending.current.delete(id));
+    pending.current.set(id, request);
+    return request;
   }, []);
 
   const patchLocal = useCallback(
     (id: string, patch: Partial<NoteMeta>) => {
       const { contentMd, ...rest } = patch; // 摘要列表不存全文，只更新摘要
+      const summary = contentMd !== undefined ? summarize(contentMd) : null;
       setNotes((prev) =>
         prev.map((n) => {
           if (n.id !== id) return n;
@@ -614,7 +661,7 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
           if (contentMd !== undefined) {
             // 本地条目同步全文（仅内存；API 瘦身不受影响），供就地编辑/导出复用
             next.contentMd = contentMd;
-            next.excerpt = excerptOf(contentMd.slice(0, 200));
+            Object.assign(next, summary);
           }
           return next;
         }),
@@ -624,7 +671,8 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
         setFulls((prev) => ({
           ...prev,
           [id]: {
-            ...(prev[id] ?? (rest as NoteFull)),
+            ...prev[id],
+            ...rest,
             contentMd,
             updatedAt: rest.updatedAt ?? prev[id]?.updatedAt ?? "",
           },
@@ -636,15 +684,16 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
 
   const store = useMemo(
     () => ({
+      links,
       view,
       setView,
       notes,
       trash,
       trashedFolders,
       folders,
-  selectedId,
-  loading,
-  select,
+      selectedId,
+      loading,
+      select,
       refresh,
       createNote,
       createNovel,
@@ -666,7 +715,10 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
       updateNovelInfo,
     }),
     [
+      links,
       view,
+      setView,
+      select,
       notes,
       trash,
       trashedFolders,
@@ -695,7 +747,18 @@ export function NotesProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  return <NotesContext.Provider value={store}>{children}</NotesContext.Provider>;
+  return (
+    <NotesContext.Provider value={store}>
+      {children}
+      <SyncStatus listFailed={listFailed} />
+      {listFailed && (
+        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2 rounded-lg border bg-card p-3 text-sm shadow-lg">
+          列表未完整加载，请刷新后再导出。
+          <button className="ml-2 underline" onClick={() => void refresh()}>重试</button>
+        </div>
+      )}
+    </NotesContext.Provider>
+  );
 }
 
 export function useNotes(): NotesStore {

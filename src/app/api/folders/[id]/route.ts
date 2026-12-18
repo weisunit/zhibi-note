@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { folders, notes } from "@/lib/db/schema";
+import { folders } from "@/lib/db/schema";
 import { hasValidSession } from "@/lib/auth";
 import { UUID_RE, validateFolderMeta } from "@/lib/validation";
 

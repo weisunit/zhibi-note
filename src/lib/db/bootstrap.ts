@@ -30,6 +30,14 @@ const STATEMENTS: string[] = [
     "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
     "deleted_at" timestamp with time zone
   )`,
+  `CREATE TABLE IF NOT EXISTS note_versions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    note_id uuid NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    title text NOT NULL,
+    content_md text NOT NULL,
+    saved_at timestamptz NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS note_versions_lookup ON note_versions(note_id, saved_at)`,
   `CREATE INDEX IF NOT EXISTS "notes_folder_idx" ON "notes" ("folder_id")`,
   `CREATE INDEX IF NOT EXISTS "notes_updated_idx" ON "notes" ("updated_at")`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "notes_slug_uniq_idx" ON "notes" ("slug")`,

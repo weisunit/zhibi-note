@@ -8,7 +8,7 @@ import { SettingsPanel } from "@/components/settings-panel";
 
 /** 左侧功能窄栏：品牌 + 笔记/回收站切换 + 主题/设置 */
 export function FunctionRail() {
-  const { view, setView, trash, trashedFolders } = useNotes();
+  const { view, setView, select, trash, trashedFolders } = useNotes();
   const trashCount = trash.length + trashedFolders.length;
 
   const items: {
@@ -58,7 +58,7 @@ export function FunctionRail() {
           key={label}
           type="button"
           title={label}
-          onClick={onClick}
+          onClick={() => { if (view === "memos") select(null); onClick(); }}
           className={cn(
             "relative flex size-9 items-center justify-center rounded-xl transition-all active:scale-95",
             active

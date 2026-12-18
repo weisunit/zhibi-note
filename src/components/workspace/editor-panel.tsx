@@ -1,7 +1,9 @@
 "use client";
 
+import { storyKind } from "@/lib/story";
+
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { CloudOff, PanelLeftOpen, Pen, PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -84,38 +86,20 @@ function NoteLoader({
   onBack?: () => void;
   onExpandSidebar?: () => void;
 }) {
-  const { folders, loadFull } = useNotes();
-  const foldersRef = useRef(folders);
-  foldersRef.current = folders;
-
-  const [full, setFull] = useState<NoteFull | null>(null);
-  const [loadState, setLoadState] = useState<"loading" | "error">("loading");
-  const [retryTick, setRetryTick] = useState(0);
+  const { folders, fulls, loadFull } = useNotes();
+  const full = fulls[meta.id] ?? (meta.contentMd !== undefined ? meta as NoteFull : null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    // 新建/恢复等场景响应已带全文，直接透传
-    if (meta.contentMd !== undefined) {
-      setFull(meta as NoteFull);
-      return;
-    }
+    if (full || failed) return;
     let cancelled = false;
-    setLoadState("loading");
-    void (async () => {
-      try {
-        const fetched = await loadFull(meta.id);
-        if (!fetched) throw new Error("load failed");
-        if (!cancelled) setFull(fetched);
-      } catch {
-        if (!cancelled) setLoadState("error");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta.id, retryTick, loadFull]);
+    void loadFull(meta.id).catch(() => null).then((note) => {
+      if (!cancelled && !note) setFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [meta.id, full, failed, loadFull]);
 
-  if (loadState === "error" && !full) {
+  if (failed && !full) {
     return (
       <div className="flex h-full flex-col bg-card">
         <header className="flex h-12 shrink-0 items-center border-b border-border px-4">
@@ -127,7 +111,7 @@ function NoteLoader({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setRetryTick((t) => t + 1)}
+              onClick={() => setFailed(false)}
             >
               重试
             </Button>
@@ -160,7 +144,7 @@ function NoteLoader({
       onBack={onBack}
       onExpandSidebar={onExpandSidebar}
       isNovelChapter={
-        !!novelRootOf({ folderId: full.folderId }, foldersRef.current)
+        !storyKind(full.contentMd) && !!novelRootOf({ folderId: meta.folderId }, folders)
       }
     />
   );

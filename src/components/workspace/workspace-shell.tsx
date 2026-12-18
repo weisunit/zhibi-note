@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BookOpen, NotebookPen, PenLine, StickyNote, Trash2 } from "lucide-react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import {
@@ -21,23 +21,26 @@ import { cn } from "@/lib/utils";
 
 const SIDEBAR_KEY = "vn-sidebar-collapsed";
 
-/**
- * 响应式工作台：
- * - 手机（<md）：单栏，顶栏切换「笔记 / 回收站」，点笔记进编辑、可返回
- * - 平板/桌面（≥md）：功能窄栏 + 可拖拽列表栏 + 编辑区；列表栏可收起（⌘/Ctrl+\）
- */
+const DESKTOP = "(min-width: 48rem)";
+function subscribeLayout(notify: () => void) {
+  const media = window.matchMedia(DESKTOP);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+}
+
+/** 同一时刻只挂载一个编辑器，避免隐藏布局重复恢复、提交同一份离线草稿。 */
 export function WorkspaceShell() {
+  const desktop = useSyncExternalStore(subscribeLayout,
+    () => window.matchMedia(DESKTOP).matches, () => true);
   return (
     <NotesProvider>
       <CommandBar />
-      {/* 手机单栏 */}
-      <div className="flex h-dvh flex-col md:hidden">
-        <MobileTopBar />
-        <MobileMain />
-      </div>
-
-      {/* 平板 / 桌面三栏 */}
-      <DesktopWorkspace />
+      {desktop ? <DesktopWorkspace /> : (
+        <div className="flex h-dvh flex-col md:hidden">
+          <MobileTopBar />
+          <MobileMain />
+        </div>
+      )}
     </NotesProvider>
   );
 }
@@ -50,20 +53,20 @@ function DesktopWorkspace() {
 
   // 恢复上次的收起状态（mount 后同步，避免 SSR hydration 不一致）
   useEffect(() => {
-    if (localStorage.getItem(SIDEBAR_KEY) === "1") {
-      listPanelRef.current?.collapse();
-      setCollapsed(true);
-    }
-  }, []);
+    try {
+      if (localStorage.getItem(SIDEBAR_KEY) === "1") listPanelRef.current?.collapse();
+    } catch {}
+  }, [view]);
 
   const toggleSidebar = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      if (next) listPanelRef.current?.collapse();
-      else listPanelRef.current?.expand();
+    const panel = listPanelRef.current;
+    if (!panel) return;
+    const next = !panel.isCollapsed();
+    if (next) panel.collapse();
+    else panel.expand();
+    try {
       localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
-      return next;
-    });
+    } catch {}
   }, []);
 
   // ⌘/Ctrl+\ 收起或展开（避开编辑器的 ⌘B 加粗；IME 组合期忽略）
@@ -124,7 +127,7 @@ function DesktopWorkspace() {
 
 /** 手机顶栏：品牌 + 视图切换 + 主题/设置 */
 function MobileTopBar() {
-  const { view, setView, trash, trashedFolders } = useNotes();
+  const { view, setView, select, trash, trashedFolders } = useNotes();
   const trashCount = trash.length + trashedFolders.length;
 
   const items = [
@@ -165,7 +168,7 @@ function MobileTopBar() {
           key={label}
           type="button"
           title={label}
-          onClick={onClick}
+          onClick={() => { select(null); onClick(); }}
           className={cn(
             "relative flex size-8 items-center justify-center rounded-lg transition-all active:scale-95",
             active

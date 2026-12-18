@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FileText, Loader2, Search } from "lucide-react";
 import {
   CommandDialog,
@@ -30,8 +30,8 @@ export function CommandBar() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const seqRef = useRef(0);
+  const q = query.trim();
+  const searching = !!q && results === null;
 
   // Cmd/Ctrl+K 开关；Esc 关闭
   useEffect(() => {
@@ -47,43 +47,33 @@ export function CommandBar() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // 300ms 防抖服务端搜索；seq 防慢请求覆盖新结果
+  // 取消过时的请求，清空输入后不会再显示旧结果。
   useEffect(() => {
-    const q = query.trim();
-    if (!q) {
-      setResults(null);
-      setSearching(false);
-      return;
-    }
-    const seq = ++seqRef.current;
-    setSearching(true);
+    if (!q || !open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
         const data = (await res.json()) as { results?: SearchResult[] };
-        if (seq === seqRef.current) {
-          setResults(data.results ?? []);
-          setSearching(false);
-        }
+        if (!signal.aborted) setResults(data.results ?? []);
       } catch {
-        if (seq === seqRef.current) {
-          setResults([]);
-          setSearching(false);
-        }
+        if (!signal.aborted) setResults([]);
       }
     }, 300);
-    return () => clearTimeout(timer);
-  }, [query]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [q, open]);
 
-  const matched: SearchResult[] = results
-    ? results
-    : notes.slice(0, 12).map((n) => ({
-        id: n.id,
-        folderId: n.folderId,
-        title: n.title.trim() || "无标题",
-        excerpt: n.excerpt,
-        updatedAt: n.updatedAt,
-      }));
+  const matched = useMemo<SearchResult[]>(() => {
+    if (!open) return [];
+    if (q) return results ?? [];
+    return [...notes]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 12);
+  }, [open, q, results, notes]);
 
   function jump(id: string) {
     setOpen(false);
@@ -110,10 +100,14 @@ export function CommandBar() {
   return (
     <CommandDialog
       open={open}
+      shouldFilter={false}
       onOpenChange={setOpen}
       className="md:min-w-[32rem]"
     >
-      <CommandInput placeholder="搜索笔记…" value={query} onValueChange={setQuery} />
+      <CommandInput placeholder="搜索笔记…" value={query} onValueChange={(value) => {
+        if (value.trim() !== q) setResults(null);
+        setQuery(value);
+      }} />
       <CommandList>
         {searching && matched.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
@@ -135,7 +129,7 @@ export function CommandBar() {
                 return (
                   <CommandItem
                     key={n.id}
-                    value={`${n.title} ${n.excerpt}`}
+                    value={n.id}
                     onSelect={() => jump(n.id)}
                     className="gap-2"
                   >

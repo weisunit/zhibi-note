@@ -90,3 +90,13 @@ export const notes = pgTable(
 
 export type Note = typeof notes.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
+
+export const noteVersions = pgTable("note_versions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  noteId: uuid("note_id").notNull().references(() => notes.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  contentMd: text("content_md").notNull(),
+  savedAt: timestamp("saved_at", { withTimezone: true }).notNull(),
+}, (t) => [
+  index("note_versions_lookup").on(t.noteId, t.savedAt),
+]);

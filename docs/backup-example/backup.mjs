@@ -126,6 +126,7 @@ for (const note of notes) {
   const rel = await writeNote(note, target);
   index[target === "trash" ? "trashed" : "active"].push({
     id: note.id,
+    folderId: note.folderId ?? null,
     title: note.title,
     path: rel,
     folder: folderPath(note.folderId),

@@ -7,7 +7,15 @@ export function SWRegister() {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    void navigator.serviceWorker.register("/sw.js").then(async () => {
+      const worker = await navigator.serviceWorker.ready;
+      const urls = performance.getEntriesByType("resource")
+        .map(r => new URL(r.name, location.href))
+        .filter(u => u.origin === location.origin && u.pathname.startsWith("/_next/static/"))
+        .map(u => u.href);
+      if (location.pathname === "/") urls.push("/");
+      worker.active?.postMessage({ type: "warm", urls });
+    }).catch(() => {});
   }, []);
   return null;
 }

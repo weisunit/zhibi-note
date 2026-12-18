@@ -34,7 +34,10 @@ const nextConfig: NextConfig = {
   // Vercel 构建不受任何影响
   output: process.env.DOCKER_BUILD === "1" ? "standalone" : undefined,
   async headers() {
-    return [{ source: "/(.*)", headers: SECURITY_HEADERS }];
+    return [
+      { source: "/(.*)", headers: SECURITY_HEADERS },
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] },
+    ];
   },
   turbopack: {
     rules: {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { customAlphabet } from "nanoid";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb } from "@/lib/db";
 import { notes } from "@/lib/db/schema";
 import { hasValidSession } from "@/lib/auth";
@@ -74,27 +75,18 @@ export async function PATCH(request: Request, { params }: Params) {
   }
 
   const db = getDb();
-  const [existing] = await db
-    .select()
-    .from(notes)
-    .where(and(eq(notes.id, id), isNull(notes.deletedAt)));
-  if (!existing) {
-    return NextResponse.json({ error: "not found" }, { status: 404 });
+  const expected = body.expectedUpdatedAt;
+  if (expected === undefined && (body.title !== undefined || body.contentMd !== undefined)) {
+    return NextResponse.json({ error: "expectedUpdatedAt required" }, { status: 428 });
+  }
+  if (expected !== undefined && (typeof expected !== "string" || !Number.isFinite(Date.parse(expected)))) {
+    return NextResponse.json({ error: "invalid expectedUpdatedAt" }, { status: 400 });
   }
 
-  if (
-    body.expectedUpdatedAt &&
-    new Date(body.expectedUpdatedAt).getTime() !==
-      existing.updatedAt.getTime()
-  ) {
-    return NextResponse.json(
-      { error: "conflict", current: existing },
-      { status: 409 },
-    );
-  }
-
-  const patch: Partial<typeof notes.$inferInsert> = {
-    updatedAt: new Date(),
+  // PostgreSQL 默认时间有微秒，JS Date 只保留毫秒。同一毫秒内写入也必须推进版本。
+  const version = sql`date_trunc('milliseconds', ${notes.updatedAt})`;
+  const patch: PgUpdateSetSource<typeof notes> = {
+    updatedAt: sql`greatest(date_trunc('milliseconds', clock_timestamp()), ${version} + interval '1 millisecond')`,
   };
   if (body.title !== undefined) patch.title = body.title;
   if (body.contentMd !== undefined) {
@@ -106,7 +98,7 @@ export async function PATCH(request: Request, { params }: Params) {
   if (body.isPublic !== undefined) {
     patch.isPublic = body.isPublic;
     // 设为公开时确保有分享 slug；取消公开保留 slug（幂等）
-    if (body.isPublic && !existing.slug) patch.slug = newSlug();
+    if (body.isPublic) patch.slug = sql`coalesce(${notes.slug}, ${newSlug()})`;
     // 关闭公开时清空有效期
     if (!body.isPublic) patch.shareExpiresAt = null;
   }
@@ -125,14 +117,43 @@ export async function PATCH(request: Request, { params }: Params) {
     }
   }
 
-  const [updated] = await db
+  // 用同一 SQL 语句锁定旧行、归档、裁剪和写入，两个驱动均无需交互式事务。
+  const editing = body.title !== undefined || body.contentMd !== undefined;
+  const previous = db.$with("previous").as(db.select().from(notes).where(and(
+    eq(notes.id, id), isNull(notes.deletedAt),
+    expected ? sql`${version} = ${new Date(expected).toISOString()}::timestamptz` : undefined,
+  )).for("update"));
+  const archived = db.$with("archived", {}).as(sql`
+    INSERT INTO note_versions (note_id, title, content_md, saved_at)
+    SELECT id, title, content_md, updated_at FROM previous
+    WHERE title IS DISTINCT FROM coalesce(${body.title ?? null}::text, title)
+       OR content_md IS DISTINCT FROM coalesce(${body.contentMd ?? null}::text, content_md)
+    RETURNING note_id
+  `);
+  const pruned = db.$with("pruned", {}).as(sql`
+    DELETE FROM note_versions WHERE id IN (
+      SELECT id FROM note_versions WHERE note_id IN (SELECT note_id FROM archived)
+      ORDER BY saved_at DESC, id DESC OFFSET 49
+    )
+  `);
+  const query = editing ? db.with(previous, archived, pruned) : db;
+  const [updated] = await query
     .update(notes)
     .set(patch)
-    .where(and(eq(notes.id, id), isNull(notes.deletedAt)))
+    .where(and(
+      eq(notes.id, id),
+      isNull(notes.deletedAt),
+      editing ? sql`exists (select 1 from previous)` : undefined,
+      expected ? sql`${version} = ${new Date(expected).toISOString()}::timestamptz` : undefined,
+    ))
     .returning();
 
-  // 已删除的笔记不可编辑
   if (!updated) {
+    const [current] = await db.select().from(notes)
+      .where(and(eq(notes.id, id), isNull(notes.deletedAt)));
+    if (current) {
+      return NextResponse.json({ error: "conflict", current }, { status: 409 });
+    }
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
   return NextResponse.json({ note: updated });
